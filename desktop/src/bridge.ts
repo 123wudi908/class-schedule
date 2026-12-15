@@ -37,3 +37,7 @@ declare global {
 export const readWeek = (week: number | null) => window.__TAURI__.core.invoke<Week>('read_week', {week})
 export const detail = (id: number) => window.__TAURI__.core.invoke<Course>('course_detail', {id})
 export const reset = () => window.__TAURI__.core.invoke<Week>('reset_demo')
+export type Phase = 'Idle'|'Loading'|'Waiting'|'Scanned'|'Authenticating'|'Success'|'Expired'|'Cancelled'|'NetworkError'|'ServerError'|'Failed'
+export type Action = 'Start'|'Read'|'Refresh'|'Cancel'|'Logout'
+export const auth = (action: Action) =>
+  window.__TAURI__.core.invoke<{phase: Phase, image: string | null}>('login_action', {action})

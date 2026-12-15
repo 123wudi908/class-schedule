@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth;
 use std::sync::Mutex;
 use tauri::Manager;
 use timetable_preview::{Course, DemoSession, Week};
@@ -33,7 +34,14 @@ fn reset_demo(app: tauri::AppHandle) -> Result<Week, String> {
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(DemoSession::default()))
+        .manage(auth::Auth::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<auth::Auth>().shutdown();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            auth::login_action,
             read_week,
             course_detail,
             reset_demo

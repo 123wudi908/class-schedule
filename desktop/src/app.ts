@@ -1,4 +1,5 @@
 import {readWeek, detail, reset, type Week, type Card} from './bridge.js'
+import './login.js'
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const grid = get('#grid')
@@ -172,7 +173,7 @@ get('#retry').onclick = () => load(selected || null)
 get('#reset').onclick = () => { confirmReset.returnValue = ''; confirmReset.showModal() }
 confirmReset.onclose = () => { if (confirmReset.returnValue === 'reset') load(null,true) }
 document.onkeydown = (event) => {
-  if (modal.open || confirmReset.open || event.target === picker || event.altKey || event.ctrlKey) return
+  if (document.querySelector('dialog[open]') || event.target === picker || event.altKey || event.ctrlKey) return
   if (event.key === 'ArrowLeft') get('#prev').click()
   if (event.key === 'ArrowRight') get('#next').click()
   if (event.key === 'Home') get('#today').click()

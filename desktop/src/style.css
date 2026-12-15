@@ -1,4 +1,18 @@
 *{box-sizing:border-box}
+#demo{color:#815b24;background:#f3ebdc;padding:4px 8px;border-radius:6px;font-size:12px}
+#account{display:flex;align-items:center;gap:7px;border-left:1px solid var(--line);padding-left:1vw;color:var(--accent);font-size:13px}
+#login,#refresh-code{color:var(--accent);background:#e3efeb;font-weight:600}
+#login:hover,#refresh-code:hover{background:#d3e8e0}
+#auth{text-align:center;width:min(356px,95vw);padding:26px 22px 18px}
+#auth h2{margin-bottom:5px}
+#auth-close{position:absolute;right:10px;top:10px;font-size:22px;padding:1px 9px}
+#auth p{margin:4px 0;color:var(--muted);font-size:13px}
+#qr-box{display:grid;place-items:center;margin:18px auto 14px;border:1px solid var(--line);background:white;width:min(226px,52vh);aspect-ratio:1;border-radius:10px;color:var(--muted)}
+#qr-box img{width:100%;height:100%;object-fit:contain;border-radius:10px}
+#auth #auth-state{margin-bottom:14px;font-size:14px;color:var(--accent)}
+#auth #auth-state[data-error=true]{color:#a8402f}
+#auth .privacy{margin:17px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:12px}
+@media(max-width:900px){header{gap:6px!important}#account{gap:1px}#login{padding:7px 5px}#range{font-size:12px;padding-left:6px!important}}
 :root{font:14px "Segoe UI Variable Text","Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:#1a1b18;background:#f7f6f3;--line:#e6e3da;--accent:#0f6b5c;--muted:#5f6159;font-variant-numeric:tabular-nums}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column}
 button,select{cursor:pointer;font:inherit;color:inherit;border:none;background:transparent;border-radius:7px;padding:7px 11px}

@@ -11,12 +11,17 @@
   <header>
     <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3m-3 3h7"/></svg>课表 <small>KEBIAO</small></h1>
     <span id="range"></span>
+    <span id="demo">演示课表</span>
     <nav aria-label="切换教学周">
       <button id="prev" title="上一周（←）" aria-label="上一周"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
       <select id="week" aria-label="选择教学周"></select>
       <button id="next" title="下一周（→）" aria-label="下一周"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
       <button id="today" title="回到本周（Home）">本周</button>
     </nav>
+    <div id="account">
+      <span id="identity" role="status"></span>
+      <button id="login">微信登录</button>
+    </div>
   </header>
   <section id="error" role="alert" hidden><span></span><button id="retry">重试</button></section>
   <main>
@@ -28,6 +33,15 @@
     <output aria-live="polite"><strong>下一节</strong><b id="up"></b><span id="when"></span></output>
     <button id="reset">重置演示</button>
   </footer>
+  <dialog id="auth" aria-labelledby="auth-title" aria-describedby="auth-state">
+    <button id="auth-close" aria-label="关闭登录" autofocus>×</button>
+    <h2 id="auth-title">微信扫码登录</h2>
+    <p>学校统一身份认证</p>
+    <div id="qr-box"><span id="qr-note"></span></div>
+    <p id="auth-state" role="status"></p>
+    <button id="refresh-code">刷新二维码</button>
+    <p class="privacy">登录仅本次运行有效，课表仍为演示数据。</p>
+  </dialog>
   <dialog id="detail" aria-labelledby="name">
     <form method="dialog"><button aria-label="关闭详情">×</button></form>
     <small id="status"></small>
