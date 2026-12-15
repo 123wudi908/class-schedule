@@ -1,0 +1,17 @@
+{
+  "start": "2026-08-31",
+  "raw": {"kbList": [
+    {"kcmc":"模拟课","xm":"教师甲","cdmc":"A101","xqj":"5","day":"2",
+     "oldjc":"12","jcs":"3-4","jcor":"1-4","zcd":"1-6周(单)"}
+  ]},
+  "expected": [
+    {"name":"模拟课","teacher":"教师甲","room":"A101","day_of_week":5,
+     "start_section":3,"end_section":4,"weeks":[1,3,5]}
+  ],
+  "checks": [
+    {"date":"2026-09-04","week":1,"visible":true},
+    {"date":"2026-09-11","week":2,"visible":false},
+    {"date":"2026-09-18","week":3,"visible":true},
+    {"date":"2026-09-21","week":4,"visible":false}
+  ]
+}

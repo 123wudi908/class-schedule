@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>课表查询</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3m-3 3h7"/></svg>课表 <small>KEBIAO</small></h1>
+    <span id="range"></span>
+    <nav aria-label="切换教学周">
+      <button id="prev" title="上一周（←）" aria-label="上一周"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <select id="week" aria-label="选择教学周"></select>
+      <button id="next" title="下一周（→）" aria-label="下一周"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button id="today" title="回到本周（Home）">本周</button>
+    </nav>
+  </header>
+  <section id="error" role="alert" hidden><span></span><button id="retry">重试</button></section>
+  <main>
+    <div id="grid" role="region" aria-label="七天课表">正在读取本机课表…</div>
+    <p id="empty" hidden>本周暂无课程</p>
+  </main>
+  <footer>
+    <span id="clock"></span>
+    <output aria-live="polite"><strong>下一节</strong><b id="up"></b><span id="when"></span></output>
+    <button id="reset">重置演示</button>
+  </footer>
+  <dialog id="detail" aria-labelledby="name">
+    <form method="dialog"><button aria-label="关闭详情">×</button></form>
+    <small id="status"></small>
+    <h2 id="name"></h2>
+    <dl></dl>
+  </dialog>
+  <dialog id="confirm">
+    <h2>重置演示课表？</h2>
+    <p>将重新导入内置课程，并回到演示日期所在周。</p>
+    <form method="dialog"><button autofocus>取消</button><button value="reset">重新导入</button></form>
+  </dialog>
+</body>
+</html>

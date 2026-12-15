@@ -1,0 +1,13 @@
+{
+  "name": "course-table-preview",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc && node build.cjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "typescript": "5.9.3"
+  }
+}

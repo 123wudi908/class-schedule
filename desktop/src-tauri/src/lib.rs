@@ -1,0 +1,260 @@
+mod parse;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+type Slot = (u32, u32, String, String);
+const DEMO: &str = include_str!("../../../shared/demo/demo.json");
+const STAMP: &str = "%Y-%m-%dT%H:%M";
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Course {
+    id: i64,
+    name: String,
+    teacher: String,
+    room: String,
+    day_of_week: u32,
+    start_section: u32,
+    end_section: u32,
+    weeks: Vec<u32>,
+    start_time: String,
+    end_time: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Card {
+    #[serde(flatten)]
+    course: Course,
+    start_row: usize,
+    end_row: usize,
+    column: usize,
+    columns: usize,
+    stack: bool,
+    conflict: bool,
+    ongoing: bool,
+}
+
+#[derive(Serialize)]
+struct Next {
+    id: i64,
+    name: String,
+    at: String,
+    room: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Week {
+    week: u32,
+    current_week: Option<u32>,
+    now: String,
+    dates: Vec<Option<String>>,
+    section_times: Vec<Slot>,
+    courses: Vec<Card>,
+    next: Option<Next>,
+    warnings: Vec<String>,
+}
+
+struct Schedule {
+    start: Option<NaiveDate>,
+    now: NaiveDateTime,
+    slots: Vec<Slot>,
+    courses: Vec<Course>,
+    warnings: Vec<String>,
+}
+
+fn slot_index(slots: &[Slot], section: u32) -> Result<usize, String> {
+    slots
+        .iter()
+        .position(|s| (s.0..=s.1).contains(&section))
+        .ok_or_else(|| "作息未覆盖课程节次".into())
+}
+
+fn time(s: &str) -> Result<NaiveTime, String> {
+    NaiveTime::parse_from_str(s, "%H:%M")
+        .ok()
+        .filter(|_| s.len() == 5)
+        .ok_or_else(|| "作息时间格式错误".into())
+}
+
+fn validate_slots(slots: &[Slot]) -> Result<(), String> {
+    let mut last = 0;
+    let mut previous = NaiveTime::MIN;
+    if slots.is_empty() {
+        return Err("缺少作息".into());
+    }
+    for (a, b, start, end) in slots {
+        let (from, to) = (time(start)?, time(end)?);
+        if *a != last + 1 || a > b || *b > 15 || from >= to || previous > from {
+            return Err("作息节次或时段有误".into());
+        }
+        last = *b;
+        previous = to;
+    }
+    Ok(())
+}
+
+fn date(s: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| "日期格式错误".into())
+}
+
+fn start_date(s: Option<&str>) -> Result<Option<NaiveDate>, String> {
+    let start = s.map(date).transpose()?;
+    if start.is_some_and(|d| d.weekday() != chrono::Weekday::Mon) {
+        return Err("开学日必须是周一".into());
+    }
+    Ok(start)
+}
+
+fn current_week(start: Option<NaiveDate>, today: NaiveDate) -> Option<u32> {
+    let days = (today - start?).num_days();
+    (days >= 0).then(|| (days / 7 + 1) as u32)
+}
+
+fn day_at(start: NaiveDate, week: u32, day: u32) -> NaiveDate {
+    start + Duration::days(i64::from((week - 1) * 7 + day - 1))
+}
+
+impl Schedule {
+    fn next_course(&self) -> Result<Option<Next>, String> {
+        let Some(start) = self.start else {
+            return Ok(None);
+        };
+        let mut earliest = None;
+        let mut candidate = None;
+        for course in &self.courses {
+            for &week in &course.weeks {
+                let at =
+                    day_at(start, week, course.day_of_week).and_time(time(&course.start_time)?);
+                if at > self.now && earliest.is_none_or(|t| at < t) {
+                    earliest = Some(at);
+                    candidate = Some(Next {
+                        id: course.id,
+                        name: course.name.clone(),
+                        room: course.room.clone(),
+                        at: at.format(STAMP).to_string(),
+                    });
+                }
+            }
+        }
+        Ok(candidate)
+    }
+
+    fn view(self, requested: Option<u32>) -> Result<Week, String> {
+        let current = current_week(self.start, self.now.date());
+        let week = requested.or(current).unwrap_or(1);
+        if !(1..=30).contains(&week) {
+            return Err("请浏览第 1 至 30 周".into());
+        }
+        let dates = (1..=7)
+            .map(|day| self.start.map(|s| day_at(s, week, day).to_string()))
+            .collect();
+        let mut cards = Vec::new();
+        for c in &self.courses {
+            if !c.weeks.contains(&week) {
+                continue;
+            }
+            let start_row = slot_index(&self.slots, c.start_section)?;
+            let end_row = slot_index(&self.slots, c.end_section)?;
+            let mut ongoing = false;
+            if current == Some(week) && self.now.weekday().number_from_monday() == c.day_of_week {
+                for slot in &self.slots[start_row..=end_row] {
+                    ongoing |= (time(&slot.2)?..time(&slot.3)?).contains(&self.now.time());
+                }
+            }
+            cards.push(Card {
+                course: c.clone(),
+                start_row,
+                end_row,
+                column: 0,
+                columns: 1,
+                stack: false,
+                conflict: false,
+                ongoing,
+            });
+        }
+        layout(&mut cards);
+        Ok(Week {
+            week,
+            current_week: current,
+            dates,
+            courses: cards,
+            now: self.now.format(STAMP).to_string(),
+            next: self.next_course()?,
+            section_times: self.slots,
+            warnings: self.warnings,
+        })
+    }
+}
+
+// 对每个星期几的连续重叠组独立分栏。视觉重叠与实际节次冲突分开判断。
+fn layout(cards: &mut [Card]) {
+    let mut sorted: Vec<_> = cards.iter_mut().collect();
+    sorted.sort_by_key(|c| {
+        (
+            c.course.day_of_week,
+            c.start_row,
+            std::cmp::Reverse(c.end_row),
+        )
+    });
+    let mut rest = sorted.as_mut_slice();
+    while !rest.is_empty() {
+        let mut end = rest[0].end_row;
+        let mut count = 1;
+        while count < rest.len()
+            && rest[count].course.day_of_week == rest[0].course.day_of_week
+            && rest[count].start_row <= end
+        {
+            end = end.max(rest[count].end_row);
+            count += 1;
+        }
+        let (group, tail) = rest.split_at_mut(count);
+        let mut occupied = Vec::new();
+        for i in 0..group.len() {
+            let (prev, curr) = group.split_at_mut(i);
+            let c = &mut curr[0];
+            for p in prev {
+                if p.course.end_section >= c.course.start_section
+                    && c.course.end_section >= p.course.start_section
+                {
+                    p.conflict = true;
+                    c.conflict = true;
+                }
+            }
+            let col = occupied
+                .iter()
+                .position(|last| *last < c.start_row)
+                .unwrap_or(occupied.len());
+            if col == occupied.len() {
+                occupied.push(c.end_row)
+            } else {
+                occupied[col] = c.end_row
+            }
+            c.column = col;
+        }
+        let stack = occupied.len() > 1 && group.iter().all(|c| c.start_row == c.end_row);
+        for c in group {
+            c.stack = stack;
+            c.columns = occupied.len();
+        }
+        rest = tail;
+    }
+}
+
+pub fn read_week(path: &Path, week: Option<u32>, reset: bool) -> Result<Week, String> {
+    store::load(path, DEMO, reset)?.view(week)
+}
+
+pub fn course_detail(path: &Path, id: i64) -> Result<Course, String> {
+    store::load(path, DEMO, false)?
+        .courses
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| "课程已变更，请重新打开".into())
+}

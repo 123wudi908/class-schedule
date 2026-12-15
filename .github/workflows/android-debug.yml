@@ -1,0 +1,39 @@
+name: Android 调试 APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test qa/case.test.cjs qa/scenarios.test.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: 运行 Kotlin 单测并编译设备测试
+        working-directory: android
+        run: ./gradlew testDebugUnitTest assembleDebugAndroidTest
+      - name: 构建调试包
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - name: 核对包名和版号
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.local.coursetable.preview' versionCode='1024203' versionName='2.0.0'" "$RUNNER_TEMP/badging.txt"
+          wc -c "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-preview-2.0.0-${{ github.run_number }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

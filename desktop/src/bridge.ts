@@ -1,0 +1,39 @@
+export interface Course {
+  id: number
+  name: string
+  teacher: string
+  room: string
+  dayOfWeek: number
+  startSection: number
+  endSection: number
+  weeks: number[]
+  startTime: string
+  endTime: string
+}
+export interface Card extends Course {
+  startRow: number
+  endRow: number
+  column: number
+  columns: number
+  conflict: boolean
+  stack: boolean
+  ongoing: boolean
+}
+export interface Week {
+  week: number
+  currentWeek: number | null
+  now: string
+  dates: (string | null)[]
+  sectionTimes: [number, number, string, string][]
+  courses: Card[]
+  next: {id: number, name: string, at: string, room: string} | null
+  warnings: string[]
+}
+declare global {
+  interface Window {
+    __TAURI__: {core: {invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>}}
+  }
+}
+export const readWeek = (week: number | null) => window.__TAURI__.core.invoke<Week>('read_week', {week})
+export const detail = (id: number) => window.__TAURI__.core.invoke<Course>('course_detail', {id})
+export const reset = () => window.__TAURI__.core.invoke<Week>('reset_demo')

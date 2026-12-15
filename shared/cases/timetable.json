@@ -1,0 +1,33 @@
+{
+  "start": "2026-12-21",
+  "sectionTimes": [[1,2,"08:00","09:40"],[3,4,"10:00","11:40"],[5,6,"14:00","15:40"]],
+  "raw": {"kbList": [
+    {"kcmc":"模拟制图","xm":"教师乙","cdmc":"B201","xqj":"1","oldjc":"15","jcs":"1-2","jcor":"1-6","zcd":"1-4周"},
+    {"kcmc":"模拟观测","xm":"教师丙","cdmc":"B202","xqj":"1","jcs":"5-6","jcor":"1-6","zcd":"1-2周,4周"},
+    {"kcmc":"模拟实验","xm":"教师丁","cdmc":"B203","xqj":"1","jcor":"5-6","zcd":"1-4周(双)"},
+    {"kcmc":"模拟写作","xm":"教师戊","cdmc":"B204","xqj":"5","jcs":"3-4","zcd":"1-4周(双)"}
+  ]},
+  "expected": [
+    {"name":"模拟制图","teacher":"教师乙","room":"B201","day_of_week":1,"start_section":1,"end_section":4,"weeks":[1,2,3,4]},
+    {"name":"模拟观测","teacher":"教师丙","room":"B202","day_of_week":1,"start_section":5,"end_section":6,"weeks":[1,2,4]},
+    {"name":"模拟实验","teacher":"教师丁","room":"B203","day_of_week":1,"start_section":5,"end_section":6,"weeks":[2,4]},
+    {"name":"模拟写作","teacher":"教师戊","room":"B204","day_of_week":5,"start_section":3,"end_section":4,"weeks":[2,4]}
+  ],
+  "checks": [
+    {"date":"2026-12-21","week":1,"visible":["模拟制图","模拟观测"],"conflicts":[]},
+    {"date":"2026-12-25","week":1,"visible":[],"conflicts":[]},
+    {"date":"2026-12-28","week":2,"visible":["模拟制图","模拟观测","模拟实验"],"conflicts":[["模拟观测","模拟实验"]]},
+    {"date":"2027-01-01","week":2,"visible":["模拟写作"],"conflicts":[]},
+    {"date":"2027-01-03","week":2,"visible":[],"conflicts":[]},
+    {"date":"2027-01-04","week":3,"visible":["模拟制图"],"conflicts":[]},
+    {"date":"2027-01-11","week":4,"visible":["模拟制图","模拟观测","模拟实验"],"conflicts":[["模拟观测","模拟实验"]]}
+  ],
+  "nextChecks": [
+    {"now":"2026-12-21T07:59","expected":{"name":"模拟制图","at":"2026-12-21T08:00"}},
+    {"now":"2026-12-21T08:00","expected":{"name":"模拟观测","at":"2026-12-21T14:00"}},
+    {"now":"2026-12-28T09:50","expected":{"name":"模拟观测","at":"2026-12-28T14:00"}},
+    {"now":"2026-12-31T23:59","expected":{"name":"模拟写作","at":"2027-01-01T10:00"}},
+    {"now":"2027-01-03T23:59","expected":{"name":"模拟制图","at":"2027-01-04T08:00"}},
+    {"now":"2027-01-15T10:00","expected":null}
+  ]
+}

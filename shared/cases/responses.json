@@ -1,0 +1,13 @@
+[
+  {"cached":true,"raw":{"kbList":[{"kcmc":"模拟坏行","xqj":"8","jcs":"1-2","zcd":"1周"}]},"expected":{"result":"invalid","keepCache":true,"relogin":false}},
+  {"cached":true,"raw":{"kbList":[{"kcmc":"模拟课","xm":"教师甲","cdmc":"A101","xqj":"5","jcs":"3-4","zcd":"1-6周"}]},"expected":{"result":"preview","keepCache":true,"relogin":false}},
+  {"cached":false,"raw":{"kbList":[]},"expected":{"result":"empty","keepCache":false,"relogin":false}},
+  {"cached":true,"raw":{"kbList":[]},"expected":{"result":"confirmEmpty","keepCache":true,"relogin":false}},
+  {"cached":true,"raw":"<html>模拟维护中</html>","expected":{"result":"invalid","keepCache":true,"relogin":false}},
+  {"cached":true,"raw":{},"expected":{"result":"invalid","keepCache":true,"relogin":false}},
+  {"cached":true,"raw":{"kbList":null},"expected":{"result":"invalid","keepCache":true,"relogin":false}},
+  {"cached":true,"event":"offline","expected":{"result":"offline","keepCache":true,"relogin":false}},
+  {"cached":true,"event":"timeout","expected":{"result":"timeout","keepCache":true,"relogin":false}},
+  {"cached":true,"event":"cancelled","expected":{"result":"cancelled","keepCache":true,"relogin":false}},
+  {"cached":true,"event":"sessionExpired","expected":{"result":"sessionExpired","keepCache":true,"relogin":true}}
+]

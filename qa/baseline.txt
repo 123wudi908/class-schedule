@@ -1,0 +1,13 @@
+dist/course-table.exe 19469276 1A0FD3EA33663BF2FEE35BEBEFC38013F7B39FE06B27E68D2088A367A66FCDDA
+android-dist/coursetable-0.2.2-arm64-v8a-debug.apk 15937581 45045B340FF9E4F6159DDDB48CE0CEA8C966B0331E8E760B5A0CC93265C0B769
+Android HEAD fb413fd20c5b7c730ebef43bf8e5358d22610faf
+安卓并行安装 com.local.coursetable.preview | 保留旧版
+Windows 预览版 | 应用与数据目录独立
+git 在 PATH = True
+node 在 PATH = True
+cargo 在 PATH = True
+rustc 在 PATH = True
+java 在 PATH = True
+javac 在 PATH = True
+adb 在 PATH = False
+cl.exe 在 PATH = False

@@ -1,0 +1,10 @@
+{
+  "starts": {"2026-2027/1":"2026-08-31","2026-2027/2":"2027-03-01"},
+  "checks": [
+    {"date":"2026-08-30","manual":"2026-2027/1","marked":null,"saved":null,"suggested":"2026-2027/1","expected":{"selected":"2026-2027/1","confirm":false,"week":null}},
+    {"date":"2027-01-04","manual":null,"marked":"2026-2027/1","saved":"2026-2027/1","suggested":"2026-2027/2","expected":{"selected":"2026-2027/1","confirm":false,"week":19}},
+    {"date":"2027-03-01","manual":null,"marked":"2026-2027/2","saved":"2026-2027/1","suggested":"2026-2027/2","expected":{"selected":null,"confirm":true,"week":null}},
+    {"date":"2027-03-01","manual":"2026-2027/2","marked":"2026-2027/1","saved":"2026-2027/1","suggested":"2026-2027/1","expected":{"selected":"2026-2027/2","confirm":false,"week":1}},
+    {"date":"2027-03-01","manual":null,"marked":null,"saved":null,"suggested":"2026-2027/2","expected":{"selected":null,"confirm":true,"week":null}}
+  ]
+}
