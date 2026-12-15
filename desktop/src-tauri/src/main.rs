@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod academic;
 mod auth;
 use std::sync::Mutex;
 use tauri::Manager;
@@ -42,6 +43,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             auth::login_action,
+            academic::academic,
             read_week,
             course_detail,
             reset_demo

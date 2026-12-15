@@ -12,7 +12,7 @@ struct Demo {
     raw: Value,
 }
 
-fn default_slots() -> Vec<Slot> {
+pub(super) fn default_slots() -> Vec<Slot> {
     [
         (1, 2, "08:20", "10:00"),
         (3, 4, "10:20", "12:00"),

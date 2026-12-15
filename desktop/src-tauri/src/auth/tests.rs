@@ -211,9 +211,10 @@ fn logout_clears_session() {
         let id = f.start(false).unwrap();
         f.finish(id, Ok(session()));
         let json = serde_json::to_string(&f.read()).unwrap();
-        assert_eq!(json, r#"{"phase":"Success","image":null}"#);
+        assert_eq!(json, r#"{"generation":1,"phase":"Success","image":null}"#);
     }
     assert_eq!(auth.action(Action::Logout).unwrap().phase, Idle);
+    assert!(auth.with_study(1, |_, _| Ok(())).is_err());
     assert!(auth.0.lock().unwrap().session.is_none())
 }
 fn cancellation(exit: bool) {

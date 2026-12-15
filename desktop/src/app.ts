@@ -1,5 +1,5 @@
 import {readWeek, detail, reset, type Week, type Card} from './bridge.js'
-import './login.js'
+import {academic} from './academic.js'
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const grid = get('#grid')
@@ -9,6 +9,7 @@ const confirmReset = get<HTMLDialogElement>('#confirm')
 const days = ['一','二','三','四','五','六','日']
 let selected = 0
 let request = 0
+let personal = false
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag)
@@ -31,7 +32,7 @@ function tint(name: string) {
 async function show(card: Card, date: string) {
   const token = ++request
   try {
-    const c = await detail(card.id)
+    const c = personal ? card : await detail(card.id)
     if (request !== token) return
     get('#name').textContent = c.name
     get('#status').textContent = [date, '周' + days[c.dayOfWeek-1], card.ongoing ? '进行中' : '', card.conflict ? '时段冲突' : ''].filter(Boolean).join(' · ')
@@ -51,8 +52,10 @@ function render(w: Week) {
   get<HTMLButtonElement>('#prev').disabled = selected === 1
   get<HTMLButtonElement>('#next').disabled = selected === 30
   get('#range').textContent = w.dates[0] ? w.dates[0].replaceAll('-','.') + ' — ' + w.dates[6]?.replaceAll('-','.') : '开学日期未设置'
-  get('#clock').textContent = '演示时间　' + w.now.replace('T',' ') + (w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 未开学')
-  get('#up').textContent = w.next?.name ?? '暂无后续课程'
+  const undated=personal && !w.dates[0]
+  get('#clock').textContent = (personal?'':'演示时间　') + w.now.replace('T',' ') + (undated?'':w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 未开学')
+  get<HTMLButtonElement>('#today').disabled = undated || !!(w.currentWeek && w.currentWeek>30)
+  get('#up').textContent = undated?'请设置开学日期':w.next?.name ?? '暂无后续课程'
   get('#when').textContent = w.next ? w.next.at.slice(5).replace('T',' ') + '　' + w.next.room : ''
   get('#empty').hidden = !!w.courses.length
   report(w.warnings.join(' · '))
@@ -61,12 +64,12 @@ function render(w: Week) {
 
 let cells: HTMLElement[][] = []
 let slots = ''
-let visible: Week
+let visible: Week | undefined
 const buttons = new Map<number, {key: string, node: HTMLButtonElement}>()
 
 grid.onclick = event => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.course') : null
-  if (!button) return
+  if (!button || !visible) return
   const c = visible.courses.find(card => card.id === Number(button.dataset.id))
   if (c) show(c, visible.dates[c.dayOfWeek-1] ?? '')
 }
@@ -151,7 +154,34 @@ function updateGrid(w: Week) {
   }
 }
 
+const study = academic(p=>{
+  ++request
+  personal=!!p
+  get('#demo').textContent=p?'真实课表':'演示课表'
+  get('#demo').classList.toggle('personal',personal)
+  get('#reset').hidden=personal
+  if(p){
+    get('#empty').textContent=p.count?'本周暂无课程':'该学期暂无课程'
+    render(p.view)
+  }else{
+    modal.close()
+    confirmReset.close()
+    for(const id of ['#name','#status','#detail dl','#up','#when','#clock','#range'])get(id).textContent=''
+    grid.replaceChildren()
+    cells=[]
+    buttons.clear()
+    slots=''
+    selected=0
+    visible=undefined
+    get('#empty').textContent='本周暂无课程'
+    get('#empty').hidden=true
+    report('')
+    void load(null)
+  }
+},()=>selected)
+
 async function load(week: number | null, restart = false) {
+  if(personal)return study.browse(week)
   const token = ++request
   try {
     const w = await (restart ? reset() : readWeek(week))

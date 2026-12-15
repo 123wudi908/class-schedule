@@ -3,7 +3,9 @@ mod login;
 #[cfg(test)]
 mod tests;
 
-use client::{Http, Session};
+use crate::academic;
+use client::Http;
+pub(crate) use client::{client as http_client, Session};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use Phase::*;
@@ -33,12 +35,14 @@ pub enum Action {
 }
 #[derive(Serialize)]
 pub struct Status {
+    generation: u64,
     phase: Phase,
     image: Option<String>,
 }
 
 #[derive(Default)]
 struct Flow {
+    study: academic::State,
     generation: u64,
     phase: Phase,
     image: Option<String>,
@@ -48,6 +52,7 @@ struct Flow {
 
 impl Flow {
     fn stop(&mut self, phase: Phase) {
+        self.study = academic::State::default();
         self.generation += 1;
         if let Some(task) = self.task.take() {
             task.abort()
@@ -102,6 +107,7 @@ impl Flow {
             self.stop(Idle)
         }
         Status {
+            generation: self.generation,
             phase: self.phase,
             image: self.image.take(),
         }
@@ -111,6 +117,30 @@ impl Flow {
 #[derive(Default)]
 pub struct Auth(Arc<Mutex<Flow>>);
 impl Auth {
+    pub fn with_study<T>(
+        &self,
+        generation: u64,
+        f: impl FnOnce(&mut academic::State, &Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut flow = self.0.lock().map_err(|_| "会话不可用")?;
+        if flow.generation != generation {
+            return Err("会话已切换".into());
+        }
+        if flow.session.as_ref().is_some_and(|s| !s.valid()) {
+            flow.stop(Idle);
+            return Err(academic::EXPIRED.into());
+        }
+        let Flow { study, session, .. } = &mut *flow;
+        let result = f(study, session.as_ref().ok_or("请先微信登录")?);
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(|e| e == academic::EXPIRED)
+        {
+            flow.stop(Idle)
+        }
+        result
+    }
     pub fn shutdown(&self) {
         if let Ok(mut flow) = self.0.lock() {
             flow.stop(Idle)

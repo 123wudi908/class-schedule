@@ -69,6 +69,43 @@ struct Schedule {
     warnings: Vec<String>,
 }
 
+// 个人课表只在内存中构造，不通过演示库。
+pub struct Preview(Schedule);
+
+impl Preview {
+    pub fn parse(raw: &serde_json::Value) -> Result<Self, String> {
+        let slots = store::default_slots();
+        let (courses, warnings) = parse::parse(raw, &slots)?;
+        Ok(Self(Schedule {
+            start: None,
+            now: chrono::Local::now().naive_local(),
+            slots,
+            courses,
+            warnings,
+        }))
+    }
+    pub fn count(&self) -> usize {
+        self.0.courses.len()
+    }
+    pub fn start(&self) -> Option<String> {
+        self.0.start.map(|d| d.to_string())
+    }
+    pub fn set_start(&mut self, start: Option<&str>) -> Result<(), String> {
+        let d = start_date(start)?;
+        if d.is_some_and(|date| !(1900..=2200).contains(&date.year())) {
+            return Err("请检查开学年份".into());
+        }
+        self.0.start = d;
+        Ok(())
+    }
+    pub fn view(&mut self, week: Option<u32>) -> Result<Week, String> {
+        self.0.now = chrono::Local::now().naive_local();
+        let current = current_week(self.0.start, self.0.now.date());
+        self.0
+            .view(week.or(current.filter(|w| *w <= 30)).or(Some(1)))
+    }
+}
+
 fn slot_index(slots: &[Slot], section: u32) -> Result<usize, String> {
     slots
         .iter()

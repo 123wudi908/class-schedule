@@ -1,4 +1,21 @@
 *{box-sizing:border-box}
+#demo.personal{color:var(--accent);background:#e3efeb}
+#study:not([hidden]){display:flex;align-items:center;gap:8px;padding:4px 2vw;font-size:13px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#study-status{margin-right:auto;color:var(--muted)}
+#study-status.failure{color:#a8402f}
+#study button{color:var(--accent);padding:6px 9px}
+#study #query,#submit-term{background:var(--accent);color:white}
+#study #query:hover,#submit-term:hover{background:#0a4f44}
+#semester p,#empty-confirm p{color:var(--muted);font-size:13px;line-height:1.65}
+#semester label{display:block;margin:16px 0 6px}
+#semester select,#monday{border:1px solid var(--line);background:white;border-radius:6px;font:inherit;padding:8px}
+#year{width:56%}
+#term{width:41%}
+#monday{width:100%}
+.term-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+body:has(#study:not([hidden])){height:100vh}
+body:has(#study:not([hidden])) main{min-height:0}
+body:has(#study:not([hidden])) :is(header,footer,#study){flex-shrink:0}
 #demo{color:#815b24;background:#f3ebdc;padding:4px 8px;border-radius:6px;font-size:12px}
 #account{display:flex;align-items:center;gap:7px;border-left:1px solid var(--line);padding-left:1vw;color:var(--accent);font-size:13px}
 #login,#refresh-code{color:var(--accent);background:#e3efeb;font-weight:600}

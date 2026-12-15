@@ -32,7 +32,7 @@ pub(super) trait Transport {
 }
 
 // 唯一跨越扫码任务生命周期的对象。仅保留 CAS 域的内存 Cookie。
-pub(super) struct Session(pub Arc<Jar>);
+pub(crate) struct Session(pub Arc<Jar>);
 impl Session {
     pub fn valid(&self) -> bool {
         let Some(cookies) = self.0.cookies(&Url::parse(LOGIN).unwrap()) else {
@@ -54,17 +54,17 @@ pub(super) struct Http {
     jar: Arc<Jar>,
 }
 
-impl Http {
-    pub fn new() -> Result<Self, Phase> {
-        fn client(jar: Arc<Jar>) -> Result<Client, Phase> {
-            Client::builder().https_only(true)
+pub(crate) fn client(jar: Arc<Jar>) -> Result<Client, Phase> {
+    Client::builder().https_only(true)
                 .redirect(redirect::Policy::none()).referer(false)
                 .cookie_provider(jar)
                 .connect_timeout(Duration::from_secs(8))
                 .timeout(Duration::from_secs(15))
                 .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
                 .build().map_err(|_|NetworkError)
-        }
+}
+impl Http {
+    pub fn new() -> Result<Self, Phase> {
         let jar = Arc::new(Jar::default());
         Ok(Self {
             cas: client(jar.clone())?,

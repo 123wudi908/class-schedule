@@ -31,10 +31,15 @@ function send(action: Action) {
   return next
 }
 
-function account(active: boolean) {
+function account(active: boolean, generation = 0) {
   loggedIn = active
   identity.textContent = active ? '已登录' : ''
   button.textContent = active ? '退出登录' : '微信登录'
+  window.dispatchEvent(new CustomEvent('session',{detail:active ? generation : null}))
+}
+export function expired() {
+  account(false)
+  identity.textContent = '登录失效'
 }
 
 function clearImage() {
@@ -71,11 +76,11 @@ function cancel() {
 
 async function read(action: Action, id: number) {
   try {
-    const {phase, image} = await send(action)
+    const {phase, image, generation} = await send(action)
     if (id !== flow || !dialog.open) return
     if (phase === 'Success') {
       stop()
-      account(true)
+      account(true,generation)
       dialog.close()
       return
     }
@@ -134,7 +139,7 @@ window.addEventListener('focus', async () => {
   const id = flow
   try {
     const s = await send('Read')
-    if (id === flow && loggedIn && s.phase === 'Idle') account(false)
+    if (id === flow && loggedIn && s.phase === 'Idle') expired()
   } catch { /* 不将通信异常误判为登录过期 */ }
 })
 window.addEventListener('pagehide', () => { if (dialog.open) cancel() })

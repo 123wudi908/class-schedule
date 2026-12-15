@@ -23,6 +23,14 @@
       <button id="login">微信登录</button>
     </div>
   </header>
+  <section id="study" hidden>
+    <span id="term-info"></span>
+    <span id="study-status" role="status"></span>
+    <button id="query">查询本人课表</button>
+    <button id="start-date" hidden>设置开学日期</button>
+    <button id="refresh" hidden>刷新课表</button>
+    <button id="cancel-query" hidden>取消查询</button>
+  </section>
   <section id="error" role="alert" hidden><span></span><button id="retry">重试</button></section>
   <main>
     <div id="grid" role="region" aria-label="七天课表">正在读取本机课表…</div>
@@ -40,7 +48,26 @@
     <div id="qr-box"><span id="qr-note"></span></div>
     <p id="auth-state" role="status"></p>
     <button id="refresh-code">刷新二维码</button>
-    <p class="privacy">登录仅本次运行有效，课表仍为演示数据。</p>
+    <p class="privacy">登录后可查询本人课表，预览仅本次运行有效。</p>
+  </dialog>
+  <dialog id="semester" aria-labelledby="term-title">
+    <form id="term-form" autocomplete="off">
+      <h2 id="term-title">查询本人课表</h2>
+      <div id="choices">
+        <p id="suggestion"></p>
+        <select id="year" aria-label="学年" required></select>
+        <select id="term" aria-label="学期" required></select>
+      </div>
+      <label for="monday">第一周周一</label>
+      <input type="date" id="monday" min="1900-01-01" max="2200-12-31">
+      <p>日期可暂不填写。设置后才能定位本周、进行中课程和下一节课。</p>
+      <div class="term-actions"><button id="dismiss" type="button">取消</button><button id="submit-term">确认查询</button></div>
+    </form>
+  </dialog>
+  <dialog id="empty-confirm" aria-labelledby="empty-title">
+    <h2 id="empty-title">该学期返回了空课表</h2>
+    <p>是否用空课表替换当前预览？</p>
+    <div class="term-actions"><button id="keep" autofocus>保留原课表</button><button id="replace">显示空课表</button></div>
   </dialog>
   <dialog id="detail" aria-labelledby="name">
     <form method="dialog"><button aria-label="关闭详情">×</button></form>
