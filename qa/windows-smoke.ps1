@@ -2,6 +2,7 @@
 param([ValidateSet('release','debug')][string]$Profile='release')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+. "$PSScriptRoot/windows-window.ps1"
 $exe = (Resolve-Path "$PSScriptRoot/../desktop/src-tauri/target/$Profile/timetable-preview.exe").Path
 function Find-PreviewElement($root, $name) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
@@ -11,10 +12,7 @@ function Find-PreviewElement($root, $name) {
 function Wait-PreviewElement($root, $name) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $p.Refresh()
-        if ($p.MainWindowHandle -ne 0) {
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-        }
+        if ($p.HasExited) { throw '预览版提前退出' }
         $element = Find-PreviewElement $root $name
         if ($element) { return $element }
         Start-Sleep -Milliseconds 25
@@ -56,10 +54,10 @@ for ($i=1; $i -le 5; $i++) {
     try {
         do {
             Start-Sleep -Milliseconds 20
-            $p.Refresh()
+            $hwnd = [PreviewWindow]::Find($p.Id)
             if ($p.HasExited -or $timer.Elapsed.TotalSeconds -gt 12) {throw '窗口未就绪'}
-        } until ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq '课表查询预览版')
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+        } until ($hwnd -ne 0)
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
         $null = Wait-PreviewElement $root '数据结构 明理 B305 顾遥 进行中'
         if (!(Wait-PreviewElement $root '下一周').Current.IsEnabled) { throw '切周不可用' }
         $times += $timer.ElapsedMilliseconds
@@ -85,9 +83,9 @@ for ($i=1; $i -le 5; $i++) {
     } finally {
         if (!$p.HasExited) {
             Start-Sleep -Milliseconds 800
-            $p.Refresh()
-            $null = $p.CloseMainWindow()
-            if (!$p.WaitForExit(8000)) { $p.Kill(); throw '预览版退出超时' }
+            if (![PreviewWindow]::Close($p.Id)) { throw '未能向课表主窗口投递关闭消息' }
+            if (!$p.WaitForExit(8000)) { throw "预览版退出超时 PID=$($p.Id)" }
+            if ($p.ExitCode -ne 0) { throw "预览版异常退出 $($p.ExitCode)" }
         }
         Start-Sleep -Seconds 2
     }

@@ -129,9 +129,9 @@ impl Schedule {
         let mut earliest = None;
         let mut candidate = None;
         for course in &self.courses {
+            let start_time = time(&course.start_time)?;
             for &week in &course.weeks {
-                let at =
-                    day_at(start, week, course.day_of_week).and_time(time(&course.start_time)?);
+                let at = day_at(start, week, course.day_of_week).and_time(start_time);
                 if at > self.now && earliest.is_none_or(|t| at < t) {
                     earliest = Some(at);
                     candidate = Some(Next {
@@ -146,7 +146,7 @@ impl Schedule {
         Ok(candidate)
     }
 
-    fn view(self, requested: Option<u32>) -> Result<Week, String> {
+    fn view(&self, requested: Option<u32>) -> Result<Week, String> {
         let current = current_week(self.start, self.now.date());
         let week = requested.or(current).unwrap_or(1);
         if !(1..=30).contains(&week) {
@@ -187,8 +187,8 @@ impl Schedule {
             courses: cards,
             now: self.now.format(STAMP).to_string(),
             next: self.next_course()?,
-            section_times: self.slots,
-            warnings: self.warnings,
+            section_times: self.slots.clone(),
+            warnings: self.warnings.clone(),
         })
     }
 }
@@ -247,14 +247,35 @@ fn layout(cards: &mut [Card]) {
     }
 }
 
-pub fn read_week(path: &Path, week: Option<u32>, reset: bool) -> Result<Week, String> {
-    store::load(path, DEMO, reset)?.view(week)
+// 仅缓存当前窗口的演示快照，不持有连接。重置成功后整体替换。
+#[derive(Default)]
+pub struct DemoSession(Option<Schedule>);
+
+impl DemoSession {
+    pub fn read(&mut self, path: &Path, week: Option<u32>, reset: bool) -> Result<Week, String> {
+        if reset || self.0.is_none() {
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(|_| "无法创建预览版数据目录")?;
+            }
+            self.0 = Some(store::load(path, DEMO, reset)?);
+        }
+        self.0.as_ref().unwrap().view(week)
+    }
+
+    pub fn detail(&self, id: i64) -> Result<Course, String> {
+        self.0
+            .as_ref()
+            .and_then(|s| s.courses.iter().find(|c| c.id == id))
+            .cloned()
+            .ok_or_else(|| "课程已变更，请重新打开".into())
+    }
 }
 
-pub fn course_detail(path: &Path, id: i64) -> Result<Course, String> {
-    store::load(path, DEMO, false)?
-        .courses
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or_else(|| "课程已变更，请重新打开".into())
+pub fn read_week(path: &Path, week: Option<u32>, reset: bool) -> Result<Week, String> {
+    DemoSession::default().read(path, week, reset)
+}
+
+#[cfg(test)]
+fn course_detail(path: &Path, id: i64) -> Result<Course, String> {
+    DemoSession(Some(store::load(path, DEMO, false)?)).detail(id)
 }

@@ -166,6 +166,34 @@ fn missing_start_preterm_and_empty() {
 }
 
 #[test]
+fn session_reuses_snapshot_and_replaces_it_only_on_success() {
+    let folder = std::env::temp_dir().join(format!("demo-session-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("demo.sqlite3");
+    let mut session = DemoSession::default();
+    let first = session.read(&path, None, false).unwrap();
+    let id = first.courses[0].course.id;
+    let saved = folder.join("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(session.read(&path, None, true).is_err());
+    for week in 1..=30 {
+        let view = session.read(&path, Some(week), false).unwrap();
+        assert_eq!(
+            json!(view),
+            json!(read_week(&saved, Some(week), false).unwrap())
+        );
+    }
+    assert!(session.detail(id).is_ok());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    session.read(&path, None, true).unwrap();
+    assert!(session.detail(id).is_err());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+}
+
+#[test]
 fn reopen_reset_and_rollback() {
     let path = std::env::temp_dir().join(format!(
         "timetable-test-{}-{}.sqlite",

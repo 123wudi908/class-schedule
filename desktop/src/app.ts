@@ -55,13 +55,28 @@ function render(w: Week) {
   get('#when').textContent = w.next ? w.next.at.slice(5).replace('T',' ') + '　' + w.next.room : ''
   get('#empty').hidden = !!w.courses.length
   report(w.warnings.join(' · '))
+  updateGrid(w)
+}
+
+let cells: HTMLElement[][] = []
+let slots = ''
+let visible: Week
+const buttons = new Map<number, {key: string, node: HTMLButtonElement}>()
+
+grid.onclick = event => {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.course') : null
+  if (!button) return
+  const c = visible.courses.find(card => card.id === Number(button.dataset.id))
+  if (c) show(c, visible.dates[c.dayOfWeek-1] ?? '')
+}
+
+function buildGrid(w: Week) {
   const fragment = document.createDocumentFragment()
   fragment.append(el('span','节次','corner'))
-  const cells: HTMLElement[][] = []
-  days.forEach((day,i) => {
-    const date = w.dates[i]
-    const head = el('div','周' + day, 'day' + (date === w.now.slice(0,10) ? ' active' : ''))
-    head.append(el('span',date?.slice(5).replace('-','/') ?? ''))
+  cells = []
+  days.forEach((day) => {
+    const head = el('div','周' + day, 'day')
+    head.append(el('span'))
     fragment.append(head)
   })
   w.sectionTimes.forEach(([a,b,start,end], row) => {
@@ -74,8 +89,36 @@ function render(w: Week) {
       return cell
     })
   })
+  grid.style.setProperty('--rows',String(w.sectionTimes.length))
+  grid.replaceChildren(fragment)
+  buttons.clear()
+}
+
+function updateGrid(w: Week) {
+  visible = w
+  const signature = JSON.stringify(w.sectionTimes)
+  if (slots !== signature) {
+    buildGrid(w)
+    slots = signature
+  }
+  grid.querySelectorAll('.day').forEach((head,i) => {
+    const date = w.dates[i]
+    head.classList.toggle('active',date === w.now.slice(0,10))
+    head.lastElementChild!.textContent = date?.slice(5).replace('-','/') ?? ''
+  })
+  const ids = new Set(w.courses.map(c => c.id))
+  for (const [id, entry] of buttons) {
+    if (!ids.has(id)) {
+      entry.node.remove()
+      buttons.delete(id)
+    }
+  }
   for (const c of w.courses) {
     const day = c.dayOfWeek-1
+    const key = JSON.stringify(c)
+    const old = buttons.get(c.id)
+    if (old?.key === key) continue
+    old?.node.remove()
     const button = el('button','', 'course ' + tint(c.name) + (c.ongoing ? ' live' : '') + (c.conflict ? ' conflict' : ''))
     const cell = cells[c.startRow][day]
     const stack = c.stack
@@ -94,11 +137,17 @@ function render(w: Week) {
       button.append(c.conflict ? el('i', c.ongoing ? '进行中 · 冲突' : '冲突') : el('em','进行中'))
     }
     button.title = [c.name,c.teacher,c.room,c.startTime+'–'+c.endTime].join(' · ')
-    button.onclick = () => show(c, w.dates[day] ?? '')
+    button.dataset.id = String(c.id)
+    buttons.set(c.id, {key, node: button})
     cell.append(button)
   }
-  grid.style.setProperty('--rows',String(w.sectionTimes.length))
-  grid.replaceChildren(fragment)
+  // 保持同格冲突课的键盘和读屏顺序。
+  for (const c of w.courses) {
+    if (c.columns > 1) {
+      const button = buttons.get(c.id)!.node
+      button.parentElement!.append(button)
+    }
+  }
 }
 
 async function load(week: number | null, restart = false) {
