@@ -34,9 +34,6 @@ declare global {
     __TAURI__: {core: {invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>}}
   }
 }
-export const readWeek = (week: number | null) => window.__TAURI__.core.invoke<Week>('read_week', {week})
-export const detail = (id: number) => window.__TAURI__.core.invoke<Course>('course_detail', {id})
-export const reset = () => window.__TAURI__.core.invoke<Week>('reset_demo')
 export type Phase = 'Idle'|'Loading'|'Waiting'|'Scanned'|'Authenticating'|'Success'|'Expired'|'Cancelled'|'NetworkError'|'ServerError'|'Failed'
 export type Action = 'Start'|'Read'|'Refresh'|'Cancel'|'Logout'
 export const auth = (action: Action) =>
@@ -44,7 +41,7 @@ export const auth = (action: Action) =>
 
 export type Term = {year:number, term:number}
 export type Options = {years:number[], terms:number[], marked:Term|null, suggested:Term|null}
-export type Personal = {kind:'View', term:Term, start:string|null, updated:string, count:number, view:Week}
-type Reply = Personal | {kind:'Ready',confirm:boolean} | {kind:'Terms',options:Options} | {kind:'Cancelled'}
+export type Personal = {kind:'View', saved:Term[], term:Term, start:string|null, updated:string, count:number, view:Week}
+type Reply = Personal | {kind:"Empty"} | {kind:'Ready',confirm:boolean} | {kind:'Terms',options:Options} | {kind:'Cancelled'}
 export const study = (generation:number,action:Record<string,unknown>) =>
   window.__TAURI__.core.invoke<Reply>('academic',{generation,action})

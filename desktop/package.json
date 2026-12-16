@@ -1,6 +1,6 @@
 {
   "name": "course-table-preview",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "scripts": {
     "build": "tsc && node build.cjs",

@@ -1,4 +1,4 @@
-import {readWeek, detail, reset, type Week, type Card} from './bridge.js'
+import {type Week, type Card} from './bridge.js'
 import {academic} from './academic.js'
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -9,7 +9,7 @@ const confirmReset = get<HTMLDialogElement>('#confirm')
 const days = ['一','二','三','四','五','六','日']
 let selected = 0
 let request = 0
-let personal = false
+
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag)
@@ -29,10 +29,10 @@ function tint(name: string) {
   return 'tone' + hue
 }
 
-async function show(card: Card, date: string) {
+function show(card: Card, date: string) {
   const token = ++request
   try {
-    const c = personal ? card : await detail(card.id)
+    const c = card
     if (request !== token) return
     get('#name').textContent = c.name
     get('#status').textContent = [date, '周' + days[c.dayOfWeek-1], card.ongoing ? '进行中' : '', card.conflict ? '时段冲突' : ''].filter(Boolean).join(' · ')
@@ -52,8 +52,8 @@ function render(w: Week) {
   get<HTMLButtonElement>('#prev').disabled = selected === 1
   get<HTMLButtonElement>('#next').disabled = selected === 30
   get('#range').textContent = w.dates[0] ? w.dates[0].replaceAll('-','.') + ' — ' + w.dates[6]?.replaceAll('-','.') : '开学日期未设置'
-  const undated=personal && !w.dates[0]
-  get('#clock').textContent = (personal?'':'演示时间　') + w.now.replace('T',' ') + (undated?'':w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 未开学')
+  const undated=!w.dates[0]
+  get('#clock').textContent = w.now.replace('T',' ') + (undated?'':w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 未开学')
   get<HTMLButtonElement>('#today').disabled = undated || !!(w.currentWeek && w.currentWeek>30)
   get('#up').textContent = undated?'请设置开学日期':w.next?.name ?? '暂无后续课程'
   get('#when').textContent = w.next ? w.next.at.slice(5).replace('T',' ') + '　' + w.next.room : ''
@@ -156,10 +156,8 @@ function updateGrid(w: Week) {
 
 const study = academic(p=>{
   ++request
-  personal=!!p
-  get('#demo').textContent=p?'真实课表':'演示课表'
-  get('#demo').classList.toggle('personal',personal)
-  get('#reset').hidden=personal
+  for(const id of ['nav','footer','#demo'])get(id).hidden=!p
+  get('#demo').classList.add('personal')
   if(p){
     get('#empty').textContent=p.count?'本周暂无课程':'该学期暂无课程'
     render(p.view)
@@ -173,27 +171,13 @@ const study = academic(p=>{
     slots=''
     selected=0
     visible=undefined
-    get('#empty').textContent='本周暂无课程'
-    get('#empty').hidden=true
+    get('#empty').textContent= get('#query').hidden?'暂无本地课表，请点击右上角微信登录':'请点击「查询本人课表」选择学期'
+    get('#empty').hidden=false
     report('')
-    void load(null)
   }
 },()=>selected)
 
-async function load(week: number | null, restart = false) {
-  if(personal)return study.browse(week)
-  const token = ++request
-  try {
-    const w = await (restart ? reset() : readWeek(week))
-    if (token === request) render(w)
-  } catch (error) {
-    if (token === request) {
-      picker.value = String(selected)
-      if (!selected) grid.replaceChildren()
-      report('课表读取失败 · ' + String(error))
-    }
-  }
-}
+const load = study.browse
 for (let n=1; n<=30; n++) picker.add(new Option('第 ' + n + ' 周',String(n)))
 picker.onchange = () => load(Number(picker.value))
 get('#prev').onclick = () => load(selected-1)
@@ -201,11 +185,11 @@ get('#next').onclick = () => load(selected+1)
 get('#today').onclick = () => load(null)
 get('#retry').onclick = () => load(selected || null)
 get('#reset').onclick = () => { confirmReset.returnValue = ''; confirmReset.showModal() }
-confirmReset.onclose = () => { if (confirmReset.returnValue === 'reset') load(null,true) }
+confirmReset.onclose = () => { if (confirmReset.returnValue === 'reset') study.clear() }
 document.onkeydown = (event) => {
-  if (document.querySelector('dialog[open]') || event.target === picker || event.altKey || event.ctrlKey) return
+  if (document.querySelector('dialog[open]') || event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey) return
   if (event.key === 'ArrowLeft') get('#prev').click()
   if (event.key === 'ArrowRight') get('#next').click()
   if (event.key === 'Home') get('#today').click()
 }
-load(null)
+void study.restore()

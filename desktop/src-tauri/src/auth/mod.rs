@@ -52,7 +52,7 @@ struct Flow {
 
 impl Flow {
     fn stop(&mut self, phase: Phase) {
-        self.study = academic::State::default();
+        self.study.disconnect();
         self.generation += 1;
         if let Some(task) = self.task.take() {
             task.abort()
@@ -95,6 +95,10 @@ impl Flow {
         self.image = None;
         match result {
             Ok(session) => {
+                if self.study.hide().is_err() {
+                    self.phase = Failed;
+                    return;
+                }
                 self.session = Some(session);
                 self.phase = Success
             }
@@ -117,6 +121,24 @@ impl Flow {
 #[derive(Default)]
 pub struct Auth(Arc<Mutex<Flow>>);
 impl Auth {
+    pub fn new(path: std::path::PathBuf) -> Self {
+        let mut flow = Flow::default();
+        flow.study.path = path;
+        Self(Arc::new(Mutex::new(flow)))
+    }
+    pub fn local<T>(
+        &self,
+        generation: u64,
+        f: impl FnOnce(&mut academic::State) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut flow = self.0.lock().map_err(|_| "会话不可用")?;
+        if (flow.session.is_some() && flow.generation != generation)
+            || (flow.session.is_none() && generation != 0)
+        {
+            return Err("会话已切换".into());
+        }
+        f(&mut flow.study)
+    }
     pub fn with_study<T>(
         &self,
         generation: u64,
@@ -172,7 +194,10 @@ impl Auth {
                 }
             }
             Action::Cancel => flow.stop(Cancelled),
-            Action::Logout => flow.stop(Idle),
+            Action::Logout => {
+                flow.study.hide().map_err(|_| ())?;
+                flow.stop(Idle)
+            }
             Action::Read => {}
         }
         Ok(flow.read())

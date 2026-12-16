@@ -12,18 +12,21 @@ const same = (a:Term|null,b:Term|null) => !!a && a.year===b?.year && a.term===b.
 const chosen = ():Term => ({year:Number(year.value),term:Number(term.value)})
 
 export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
+  const saved=get<HTMLSelectElement>('saved')
   let generation = 0, serial = 0, navigation = 0
   let current:Personal|null = null
   let busy = false, dateOnly = false
   let clock:number|undefined
   let keepWeek:number|null = null
+  query.hidden=true
   const call = (kind:string,args={}) => study(generation,{kind,...args})
 
   function pending(text = '', cancellable = false) {
     busy = !!text
     message.textContent = text
     message.classList.remove('failure')
-    query.disabled = refresh.disabled = date.disabled = busy
+    query.disabled = refresh.disabled = date.disabled = saved.disabled = get('reset').disabled = busy
+    if(text)bar.hidden=false
     get('cancel-query').hidden = !cancellable
   }
   function fail(error:unknown) {
@@ -33,14 +36,21 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
       return
     }
     message.classList.add('failure')
-    message.textContent = '查询失败 · ' + (typeof error==='string' ? error : '请稍后重试')
+    message.textContent = '操作失败 · ' + (typeof error==='string' ? error : '请稍后重试')
   }
   function publish(p:Personal) {
     current=p
-    query.textContent='切换学期'
-    date.hidden=refresh.hidden=false
+    bar.hidden=false
+    query.hidden=!generation
+    query.textContent='查询其他学期'
+    date.hidden=false
+    refresh.hidden=!generation
+    get('hide').hidden=!!generation
+    saved.hidden=p.saved.length<2
+    saved.replaceChildren(...p.saved.map((t,i)=>new Option(label(t),String(i),false,same(t,p.term))))
+    get('demo').textContent=generation?'已缓存':'离线课表'
     date.textContent=p.start ? '开学 '+p.start : '设置开学日期'
-    get('term-info').textContent=label(p.term)+' · '+p.count+' 条课程 · '+p.updated+' 更新'
+    get('term-info').textContent=(saved.hidden?label(p.term)+' · ':'')+p.count+' 条课程 · '+p.updated+' 更新'
     show(p)
     clearTimeout(clock)
     clock=window.setTimeout(tick,60000-Date.now()%60000+50)
@@ -66,7 +76,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     year.value=initial?String(initial.year):''
     term.value=initial?String(initial.term):''
     const notes=[o.marked?'学校标记为 '+label(o.marked):'学校未标记当前学期，请手动选择']
-    if(conflict)notes.push('与当前预览不同，请核对后选择')
+    if(conflict)notes.push('与当前课表不同，请核对后选择')
     if(o.suggested && !same(o.suggested,o.marked))notes.push('日期建议为 '+label(o.suggested)+'，仅供参考')
     get('suggestion').textContent=notes.join('。')
     edit(false)
@@ -92,18 +102,29 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   async function run(kind:string,args={}){
     if(busy)return
     const id=++serial
-    pending(kind==='Terms'?'正在读取学校学期…':kind==='Fetch'?'正在查询本人课表…':'正在更新预览…',kind==='Terms'||kind==='Fetch')
+    pending(kind==='Terms'?'正在读取学校学期…':kind==='Fetch'?'正在查询本人课表…':'正在读取本地课表…',kind==='Terms'||kind==='Fetch')
     try{
       const r=await call(kind,args)
       if(id!==serial)return
       pending()
+      if(r.kind==='Empty')reset()
       if(r.kind==='Terms')populate(r.options)
       if(r.kind==='Ready'){
-        if(r.confirm)empty.showModal()
+        if(r.confirm){
+          if(!current)await browse(null)
+          if(id===serial)empty.showModal()
+        }
         else await apply(false)
       }
       if(r.kind==='View'){++navigation;publish(r)}
-    }catch(e){if(id===serial)fail(e)}
+    }catch(e){
+      if(id!==serial)return
+      if(kind==='Apply' && !current)await browse(null)
+      if(id===serial){
+        if(current)saved.value=String(current.saved.findIndex(t=>same(t,current?.term??null)))
+        fail(e)
+      }
+    }
   }
   function apply(confirm:boolean){return run('Apply',{confirm,week:keepWeek})}
   async function cancel(){
@@ -111,6 +132,10 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     pending('正在取消…')
     try{await call('Cancel');if(id===serial)pending()}
     catch(e){if(id===serial)fail(e)}
+  }
+  saved.onchange=()=>{
+    const term=current?.saved[Number(saved.value)]
+    if(term)void run('Select',{term})
   }
   query.onclick=()=>run('Terms')
   refresh.onclick=()=>{
@@ -134,11 +159,12 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   get('keep').onclick=()=>{empty.close();void cancel()}
   empty.oncancel=()=>void cancel()
   get('replace').onclick=()=>{empty.close();void apply(true)}
-  window.addEventListener('session',e=>{
-    const session=(e as CustomEvent<number|null>).detail
+  function reset(){
     ++serial
-    generation=session??0
     current=null
+    saved.replaceChildren()
+    saved.hidden=get('hide').hidden=true
+    query.hidden=!generation
     clearTimeout(clock)
     pending()
     dialog.close()
@@ -150,9 +176,22 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     query.textContent='查询本人课表'
     refresh.hidden=date.hidden=true
     date.textContent='设置开学日期'
-    bar.hidden=session===null
+    bar.hidden=!generation
     show(null)
+  }
+  window.addEventListener('session',e=>{
+    generation=(e as CustomEvent<number|null>).detail??0
+    reset()
+  })
+  window.addEventListener('expired',()=>{
+    generation=0
+    ++serial
+    pending()
+    dialog.close()
+    empty.close()
+    if(current)publish(current)
+    else reset()
   })
   document.addEventListener('visibilitychange',()=>{if(!document.hidden && current && !busy)tick()})
-  return {browse}
+  return {browse,restore:()=>run('Restore'),clear:()=>run('Clear')}
 }

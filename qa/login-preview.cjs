@@ -18,12 +18,12 @@ async function run(){
       window.calls=[]
       window.phase='Waiting'
       window.__TAURI__={core:{invoke:async(cmd,args)=>{
-        if(cmd==='read_week')return w
+        if(cmd==='academic' && args.action.kind==='Restore')return {kind:'View',saved:[{year:2026,term:3}],term:{year:2026,term:3},updated:'test',view:w,count:1,start:w.dates[0]}
         if(cmd!=='login_action')throw Error('未知命令')
         const a=args.action
         window.calls.push(a)
         if(a==='Logout'||a==='Cancel')return {phase:'Idle'}
-        if(a==='Read')return {phase:window.phase}
+        if(a==='Read')return {phase:window.phase,generation:1}
         const canvas=document.createElement('canvas')
         canvas.width=canvas.height=224
         const ctx=canvas.getContext('2d')
@@ -59,7 +59,7 @@ async function run(){
     await page.evaluate(()=>window.phase='Success')
     await page.waitForSelector('#auth',{state:'hidden'})
     assert.equal(await page.innerText('#identity'),'已登录')
-    assert.equal(await page.innerText('#demo'),'演示课表')
+    assert(await page.isHidden('#demo'))
     await page.setViewportSize({width:760,height:560})
     assert(await page.evaluate(()=>document.querySelector('header').scrollWidth<=innerWidth))
     await page.click('#login')

@@ -38,7 +38,9 @@ function account(active: boolean, generation = 0) {
   window.dispatchEvent(new CustomEvent('session',{detail:active ? generation : null}))
 }
 export function expired() {
-  account(false)
+  loggedIn=false
+  button.textContent="微信登录"
+  window.dispatchEvent(new Event("expired"))
   identity.textContent = '登录失效'
 }
 
@@ -124,9 +126,12 @@ function closeLogin() {
 }
 document.querySelector<HTMLButtonElement>('#auth-close')!.onclick = closeLogin
 dialog.oncancel = e => { e.preventDefault(); closeLogin() }
-button.onclick = async () => {
-  if (dialog.open) return
-  if (!loggedIn) return start('Start')
+const hide=document.querySelector<HTMLButtonElement>('#hide')!
+button.onclick=()=> loggedIn ? logout() : start('Start')
+hide.onclick=logout
+async function logout() {
+  if (dialog.open || button.disabled) return
+  ++flow
   button.disabled = true
   try {
     await send('Logout')

@@ -1,5 +1,9 @@
-# Windows 预览版
+# Windows 预览版 2.0.4
 
-Tauri 2、Rust、SQLite、TypeScript、HTML 与 CSS。界面通过 src/bridge.ts 调用 read_week、course_detail、reset_demo。Rust 负责日期、节次、冲突和下一课计算。使用系统 WebView2，正式构建嵌入静态资源。应用标识 cn.timetable.offline.preview，数据库位于应用本地数据目录的 demo.sqlite3。
+Tauri 2、Rust、SQLite、TypeScript 和系统 WebView2。首次使用请微信扫码，查询本人课表，选择学期并设置第一周周一。左右键切周，Home 返回本周，点课程查看详情。
 
-左右键或箭头切周，Home 或“本周”返回，点课程卡片打开详情，Esc 关闭。重置演示只重新导入内置虚构课表。参见[构建与复验](../docs/构建与复验.md)。
+本机数据库位于 `%LOCALAPPDATA%\cn.timetable.offline.preview\schedule.sqlite3`。每个账号和学期独立保存课程、开学日期和最近成功查询时间。正常关闭后会离线恢复。扫码登录后需通过教务查询确认账号，才显示该账号的课程。未保存登录凭据。
+
+共用电脑离开前请退出登录，避免下次启动自动显示个人课表。退出仅隐藏课表。要删除数据，请在对应学期点击“清除本地课表”并确认。数据库中的课程未加密。
+
+开发演示使用 Rust 库中的 DemoSession 和合成样例。参见[构建与复验](../docs/构建与复验.md)。

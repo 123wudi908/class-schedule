@@ -11,8 +11,8 @@
   <header>
     <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3m-3 3h7"/></svg>课表 <small>KEBIAO</small></h1>
     <span id="range"></span>
-    <span id="demo">演示课表</span>
-    <nav aria-label="切换教学周">
+    <span id="demo" hidden>缓存课表</span>
+    <nav hidden aria-label="切换教学周">
       <button id="prev" title="上一周（←）" aria-label="上一周"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
       <select id="week" aria-label="选择教学周"></select>
       <button id="next" title="下一周（→）" aria-label="下一周"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
@@ -20,10 +20,12 @@
     </nav>
     <div id="account">
       <span id="identity" role="status"></span>
+      <button id="hide" hidden>退出登录</button>
       <button id="login">微信登录</button>
     </div>
   </header>
   <section id="study" hidden>
+    <select id="saved" hidden aria-label="切换本地学期"></select>
     <span id="term-info"></span>
     <span id="study-status" role="status"></span>
     <button id="query">查询本人课表</button>
@@ -36,10 +38,10 @@
     <div id="grid" role="region" aria-label="七天课表">正在读取本机课表…</div>
     <p id="empty" hidden>本周暂无课程</p>
   </main>
-  <footer>
+  <footer hidden>
     <span id="clock"></span>
     <output aria-live="polite"><strong>下一节</strong><b id="up"></b><span id="when"></span></output>
-    <button id="reset">重置演示</button>
+    <button id="reset">清除本地课表</button>
   </footer>
   <dialog id="auth" aria-labelledby="auth-title" aria-describedby="auth-state">
     <button id="auth-close" aria-label="关闭登录" autofocus>×</button>
@@ -48,7 +50,7 @@
     <div id="qr-box"><span id="qr-note"></span></div>
     <p id="auth-state" role="status"></p>
     <button id="refresh-code">刷新二维码</button>
-    <p class="privacy">登录后可查询本人课表，预览仅本次运行有效。</p>
+    <p class="privacy">查询成功后课表保存在本机。共用电脑请在离开前退出登录。</p>
   </dialog>
   <dialog id="semester" aria-labelledby="term-title">
     <form id="term-form" autocomplete="off">
@@ -66,8 +68,8 @@
   </dialog>
   <dialog id="empty-confirm" aria-labelledby="empty-title">
     <h2 id="empty-title">该学期返回了空课表</h2>
-    <p>是否用空课表替换当前预览？</p>
-    <div class="term-actions"><button id="keep" autofocus>保留原课表</button><button id="replace">显示空课表</button></div>
+    <p>是否用空课表替换本机保存的该学期课程？</p>
+    <div class="term-actions"><button id="keep" autofocus>保留原课表</button><button id="replace">确认替换</button></div>
   </dialog>
   <dialog id="detail" aria-labelledby="name">
     <form method="dialog"><button aria-label="关闭详情">×</button></form>
@@ -76,9 +78,9 @@
     <dl></dl>
   </dialog>
   <dialog id="confirm">
-    <h2>重置演示课表？</h2>
-    <p>将重新导入内置课程，并回到演示日期所在周。</p>
-    <form method="dialog"><button autofocus>取消</button><button value="reset">重新导入</button></form>
+    <h2>清除本学期的本地课表？</h2>
+    <p>本学期课程和开学日期将从本机删除，其他学期不受影响。</p>
+    <form method="dialog"><button autofocus>取消</button><button value="reset">确认清除</button></form>
   </dialog>
 </body>
 </html>

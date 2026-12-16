@@ -11,7 +11,7 @@ type Slot = (u32, u32, String, String);
 const DEMO: &str = include_str!("../../../shared/demo/demo.json");
 const STAMP: &str = "%Y-%m-%dT%H:%M";
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Course {
     id: i64,
@@ -61,6 +61,7 @@ pub struct Week {
     warnings: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Schedule {
     start: Option<NaiveDate>,
     now: NaiveDateTime,
@@ -69,7 +70,7 @@ struct Schedule {
     warnings: Vec<String>,
 }
 
-// 个人课表只在内存中构造，不通过演示库。
+#[derive(Clone)]
 pub struct Preview(Schedule);
 
 impl Preview {
@@ -83,6 +84,39 @@ impl Preview {
             courses,
             warnings,
         }))
+    }
+
+    // 只序列化已规范化的课程，不保存原始响应、系统时间或身份信息。
+    pub fn encode(&self) -> Result<String, String> {
+        serde_json::to_string(&(&self.0.courses, &self.0.warnings))
+            .map_err(|_| "课程保存失败".into())
+    }
+    pub fn decode(payload: &str, start: Option<&str>) -> Result<Self, String> {
+        let (mut courses, warnings): (Vec<Course>, Vec<String>) =
+            serde_json::from_str(payload).map_err(|_| "本地课表格式异常")?;
+        let slots = store::default_slots();
+        for (i, c) in courses.iter_mut().enumerate() {
+            if c.id != i as i64 + 1
+                || c.name.trim().is_empty()
+                || !(1..=7).contains(&c.day_of_week)
+                || c.start_section > c.end_section
+                || c.weeks.is_empty()
+                || c.weeks.iter().any(|w| !(1..=30).contains(w))
+            {
+                return Err("本地课程数据异常".into());
+            }
+            c.start_time = slots[slot_index(&slots, c.start_section)?].2.clone();
+            c.end_time = slots[slot_index(&slots, c.end_section)?].3.clone();
+        }
+        let mut data = Self(Schedule {
+            start: None,
+            now: chrono::Local::now().naive_local(),
+            slots,
+            courses,
+            warnings,
+        });
+        data.set_start(start)?;
+        Ok(data)
     }
     pub fn count(&self) -> usize {
         self.0.courses.len()

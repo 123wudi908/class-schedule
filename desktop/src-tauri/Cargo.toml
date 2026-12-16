@@ -1,6 +1,6 @@
 [package]
 name = "timetable-preview"
-version = "2.0.3"
+version = "2.0.4"
 edition = "2021"
 publish = false
 
@@ -18,6 +18,7 @@ required-features = ["desktop"]
 tauri-build = { version = "2", optional = true, features = [] }
 
 [dependencies]
+sha2 = "0.11"
 dom_query = { version = "0.30", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "cookies"], optional = true }
 tokio = { version = "1", features = ["time", "rt"], optional = true }

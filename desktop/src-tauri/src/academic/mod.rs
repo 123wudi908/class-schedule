@@ -1,3 +1,4 @@
+mod cache;
 mod client;
 
 use crate::auth::{http_client, Auth, Session};
@@ -28,14 +29,17 @@ impl Options {
     }
 }
 
+#[derive(Clone)]
 struct Personal {
+    owner: String,
     term: Term,
     updated: String,
     data: Preview,
 }
 impl Personal {
-    fn view(&mut self, week: Option<u32>) -> Result<Answer, String> {
+    fn view(&mut self, week: Option<u32>, saved: Vec<Term>) -> Result<Answer, String> {
         Ok(Answer::View {
+            saved,
             term: self.term,
             updated: self.updated.clone(),
             start: self.data.start(),
@@ -47,6 +51,8 @@ impl Personal {
 
 #[derive(Default)]
 pub struct State {
+    pub path: std::path::PathBuf,
+    db: Option<rusqlite::Connection>,
     http: Option<reqwest::Client>,
     options: Option<Options>,
     active: Option<AbortHandle>,
@@ -60,6 +66,33 @@ impl Drop for State {
     }
 }
 impl State {
+    fn db(&mut self) -> Result<&mut rusqlite::Connection, String> {
+        if self.db.is_none() {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir).map_err(|_| "无法创建应用数据目录")?;
+            }
+            self.db = Some(cache::open(&self.path)?);
+        }
+        Ok(self.db.as_mut().unwrap())
+    }
+    pub fn disconnect(&mut self) {
+        self.cancel();
+        self.http = None;
+        self.options = None;
+    }
+    pub fn hide(&mut self) -> Result<(), String> {
+        cache::hide(self.db()?)?;
+        self.current = None;
+        Ok(())
+    }
+    fn display(&mut self, week: Option<u32>) -> Result<Answer, String> {
+        let Some(p) = &self.current else {
+            return Ok(Answer::Empty);
+        };
+        let owner = p.owner.clone();
+        let saved = cache::terms(self.db()?, &owner)?;
+        self.current()?.view(week, saved)
+    }
     fn cancel(&mut self) {
         if let Some(handle) = self.active.take() {
             handle.abort()
@@ -71,29 +104,67 @@ impl State {
             .as_mut()
             .ok_or_else(|| "请先查询本人课表".to_string())
     }
-    fn stage(&mut self, p: Personal) -> Answer {
+    fn stage(&mut self, mut p: Personal) -> Result<Answer, String> {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|old| old.owner != p.owner)
+        {
+            return Err("教务账号不一致，请退出后重新扫码".into());
+        }
+        let old = cache::existing(self.db()?, &p)?;
+        if p.data.start().is_none() {
+            p.data
+                .set_start(old.as_ref().and_then(|v| v.data.start()).as_deref())?;
+        }
+        // 重新扫码后只有教务响应验证了账号，才能重新展示该账号的旧课表。
+        if self.current.is_none() && old.is_some() {
+            self.current = Some(cache::select(self.db()?, &p.owner, p.term)?);
+        }
         let confirm = p.data.count() == 0
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|old| old.data.count() > 0);
+            && (old.is_some_and(|v| v.data.count() > 0)
+                || self.current.as_ref().is_some_and(|v| v.data.count() > 0));
         self.pending = Some(p);
-        Answer::Ready { confirm }
+        Ok(Answer::Ready { confirm })
     }
-    fn apply(&mut self, allow_empty: bool, week: Option<u32>) -> Result<Answer, String> {
+    fn apply(&mut self, confirm: bool, week: Option<u32>) -> Result<Answer, String> {
         let mut p = self.pending.take().ok_or(CANCEL)?;
-        if !allow_empty
+        if !confirm
             && p.data.count() == 0
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|old| old.data.count() > 0)
+            && self.current.as_ref().is_some_and(|v| v.data.count() > 0)
         {
             return Err("请先确认空课表".into());
         }
-        let view = p.view(week)?;
+        let mut saved = cache::terms(self.db()?, &p.owner)?;
+        if !saved.contains(&p.term) {
+            saved.insert(0, p.term)
+        }
+        let answer = p.view(week, saved)?;
+        cache::save(self.db()?, &p, confirm)?;
         self.current = Some(p);
-        Ok(view)
+        Ok(answer)
+    }
+    fn local(&mut self, action: Action) -> Result<Answer, String> {
+        match action {
+            Action::Restore => self.current = cache::restore(self.db()?)?,
+            Action::Select { term } => {
+                let owner = self.current()?.owner.clone();
+                self.current = Some(cache::select(self.db()?, &owner, term)?);
+            }
+            Action::Clear => {
+                let p = self.current()?.clone();
+                self.current = cache::clear(self.db()?, &p)?;
+            }
+            Action::View { week } => return self.display(week),
+            Action::Date { start } => {
+                let mut p = self.current()?.clone();
+                p.data.set_start(start.as_deref())?;
+                cache::date(self.db()?, &p)?;
+                self.current = Some(p);
+            }
+            _ => return Err(CANCEL.into()),
+        }
+        self.display(None)
     }
     fn launch(
         &mut self,
@@ -118,12 +189,13 @@ impl State {
                 match action {
                     Action::Terms => Ok(Loaded::Terms(client::terms(&http).await?)),
                     Action::Fetch { term, start } => {
-                        let mut data = client::fetch(&http, term).await?;
+                        let (owner, mut data) = client::fetch(&http, term).await?;
                         data.set_start(start.as_deref())?;
                         Ok(Loaded::Fetched(Personal {
+                            owner,
                             term,
                             data,
-                            updated: chrono::Local::now().format("%m-%d %H:%M").to_string(),
+                            updated: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                         }))
                     }
                     _ => Err(CANCEL.into()),
@@ -149,7 +221,7 @@ impl State {
                 self.options = Some(options.clone());
                 Ok(Answer::Terms { options })
             }
-            Loaded::Fetched(p) => Ok(self.stage(p)),
+            Loaded::Fetched(p) => self.stage(p),
         }
     }
 }
@@ -161,6 +233,9 @@ enum Loaded {
 #[derive(Deserialize)]
 #[serde(tag = "kind")]
 pub enum Action {
+    Restore,
+    Select { term: Term },
+    Clear,
     Terms,
     Fetch { term: Term, start: Option<String> },
     Cancel,
@@ -171,6 +246,7 @@ pub enum Action {
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 pub enum Answer {
+    Empty,
     Terms {
         options: Options,
     },
@@ -179,6 +255,7 @@ pub enum Answer {
     },
     Cancelled,
     View {
+        saved: Vec<Term>,
         term: Term,
         updated: String,
         start: Option<String>,
@@ -199,18 +276,17 @@ pub async fn academic(
             let result = task.await.unwrap_or_else(|_| Err(CANCEL.into()));
             state.with_study(generation, |s, _| s.complete(id, result))
         }
+        Action::Restore
+        | Action::View { .. }
+        | Action::Date { .. }
+        | Action::Select { .. }
+        | Action::Clear => state.local(generation, |s| s.local(action)),
         _ => state.with_study(generation, |s, _| match action {
             Action::Cancel => {
                 s.cancel();
                 Ok(Answer::Cancelled)
             }
             Action::Apply { confirm, week } => s.apply(confirm, week),
-            Action::View { week } => s.current()?.view(week),
-            Action::Date { start } => {
-                let p = s.current()?;
-                p.data.set_start(start.as_deref())?;
-                p.view(None)
-            }
             _ => Err(CANCEL.into()),
         }),
     }
@@ -221,6 +297,7 @@ mod tests {
     use serde_json::json;
     fn sample(raw: serde_json::Value) -> Personal {
         Personal {
+            owner: "sample".into(),
             term: Term {
                 year: 2026,
                 term: 3,
@@ -232,20 +309,108 @@ mod tests {
     #[test]
     fn empty_needs_confirmation() {
         let mut state = State::default();
-        state.stage(sample(
-            json!({"kbList":[{"kcmc":"甲","xqj":1,"jcs":"1","zcd":"1周"}]}),
-        ));
+        state
+            .stage(sample(
+                json!({"kbList":[{"kcmc":"甲","xqj":1,"jcs":"1","zcd":"1周"}]}),
+            ))
+            .unwrap();
         state.apply(false, None).unwrap();
         assert!(matches!(
             state.stage(sample(json!({"kbList":[]}))),
-            Answer::Ready { confirm: true }
+            Ok(Answer::Ready { confirm: true })
         ));
         assert!(state.apply(false, None).is_err());
         assert_eq!(state.current().unwrap().data.count(), 1);
-        state.stage(sample(json!({"kbList":[]})));
+        state.stage(sample(json!({"kbList":[]}))).unwrap();
         state.apply(true, None).unwrap();
         assert_eq!(state.current().unwrap().data.count(), 0)
     }
+
+    #[test]
+    fn reopen_offline_and_rollback() {
+        use chrono::{Datelike, Duration, Local};
+        let today = Local::now().date_naive();
+        let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64 + 7);
+        let path = std::env::temp_dir().join(format!(
+            "schedule-{}-{}.sqlite3",
+            std::process::id(),
+            Local::now().timestamp_micros()
+        ));
+        let mut s = State::default();
+        s.path = path.clone();
+        assert!(matches!(s.local(Action::Restore), Ok(Answer::Empty)));
+        let t = Term {
+            year: today.year() as u32,
+            term: 3,
+        };
+        let raw = json!({"xsxx":{"XH":"synthetic"},"kbList":[{"kcmc":"甲","xm":"教师","cdmc":"A1","xqj":today.weekday().number_from_monday(),"jcs":"1-2","zcd":"2-3周"}]});
+        let (owner, data) = client::parse(raw.to_string().as_bytes(), t).unwrap();
+        assert_ne!(owner, "synthetic");
+        s.stage(Personal {
+            owner,
+            term: t,
+            data,
+            updated: "first".into(),
+        })
+        .unwrap();
+        s.apply(false, None).unwrap();
+        s.local(Action::Date {
+            start: Some(monday.to_string()),
+        })
+        .unwrap();
+        drop(s);
+        let mut s = State::default();
+        s.path = path.clone();
+        let a = serde_json::to_value(s.local(Action::Restore).unwrap()).unwrap();
+        assert_eq!(a["start"], monday.to_string());
+        assert_eq!(a["view"]["week"], 2);
+        assert_eq!(a["view"]["courses"][0]["teacher"], "教师");
+        assert_eq!(a["view"]["courses"][0]["room"], "A1");
+        assert_eq!(a["view"]["courses"][0]["weeks"], json!([2, 3]));
+        assert_eq!(a["view"]["next"]["name"], "甲");
+        s.disconnect();
+        let b = serde_json::to_value(s.local(Action::View { week: Some(3) }).unwrap()).unwrap();
+        assert_eq!(b["view"]["courses"][0]["name"], "甲");
+        let mut replacement = s.current().unwrap().clone();
+        replacement.updated = "second".into();
+        s.stage(replacement).unwrap();
+        s.db().unwrap().execute_batch("CREATE TEMP TRIGGER fail BEFORE INSERT ON timetable BEGIN SELECT RAISE(ABORT,'write'); END;").unwrap();
+        assert!(s.apply(false, None).is_err());
+        assert_eq!(s.current().unwrap().updated, "first");
+        assert_eq!(
+            cache::restore(s.db().unwrap()).unwrap().unwrap().updated,
+            "first"
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn isolated_selection_logout_and_clear() {
+        let mut s = State::default();
+        let mut p = sample(json!({"kbList":[{"kcmc":"甲","xqj":1,"jcs":"1","zcd":"1周"}]}));
+        let first = p.term;
+        p.data.set_start(Some("2026-09-07")).unwrap();
+        s.stage(p.clone()).unwrap();
+        s.apply(false, None).unwrap();
+        p.term.term = 12;
+        p.data.set_start(None).unwrap();
+        s.stage(p.clone()).unwrap();
+        s.apply(false, None).unwrap();
+        assert!(s.current().unwrap().data.start().is_none());
+        s.local(Action::Select { term: first }).unwrap();
+        assert_eq!(s.current().unwrap().data.start().unwrap(), "2026-09-07");
+        p.owner = "other".into();
+        assert!(s.stage(p.clone()).is_err());
+        s.hide().unwrap();
+        assert!(matches!(s.local(Action::Restore), Ok(Answer::Empty)));
+        s.stage(p).unwrap();
+        s.apply(false, None).unwrap();
+        assert!(s.local(Action::Select { term: first }).is_err());
+        assert!(matches!(s.local(Action::Clear), Ok(Answer::Empty)));
+        assert_eq!(cache::terms(s.db().unwrap(), "sample").unwrap().len(), 2);
+    }
+
     #[test]
     fn cancel_and_late_result() {
         let mut s = State::default();

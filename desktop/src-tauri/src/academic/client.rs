@@ -186,7 +186,7 @@ pub(super) async fn terms(client: &Client) -> Result<Options, String> {
     options(&String::from_utf8_lossy(&bytes))
 }
 
-fn parse(bytes: &[u8], term: Term) -> Result<Preview, String> {
+pub(super) fn parse(bytes: &[u8], term: Term) -> Result<(String, Preview), String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "课表响应编码异常")?
         .trim_start_matches('\u{feff}')
@@ -215,9 +215,28 @@ fn parse(bytes: &[u8], term: Term) -> Result<Preview, String> {
             }
         }
     }
-    Preview::parse(&raw).map_err(|e| format!("课程数据异常，未替换课表：{e}"))
+    let data = Preview::parse(&raw).map_err(|e| format!("课程数据异常，未替换课表：{e}"))?;
+    let id = match &raw["xsxx"]["XH"] {
+        serde_json::Value::String(s) => s.trim().to_owned(),
+        v => v.as_u64().unwrap_or_default().to_string(),
+    };
+    if id == "0"
+        || id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无法确认教务账号，未替换课表".into());
+    }
+    use sha2::{Digest, Sha256};
+    let key = Sha256::digest(format!("jw.unn.edu.cn:{id}"))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok((key, data))
 }
-pub(super) async fn fetch(client: &Client, term: Term) -> Result<Preview, String> {
+pub(super) async fn fetch(client: &Client, term: Term) -> Result<(String, Preview), String> {
     // 只读本人课表。表单参数均为已核对的数字和固定值。
     let form = format!(
         "xnm={}&xqm={}&kzlx=ck&xsdm=&kclbdm=&kclxdm=",
@@ -271,13 +290,21 @@ mod tests {
         ] {
             assert!(parse(data.as_bytes(), T).is_err())
         }
-        assert_eq!(parse(br#"{"kbList":[]}"#, T).unwrap().count(), 0);
+        assert!(parse(br#"{"kbList":[]}"#, T).is_err());
+        assert_eq!(
+            parse(br#"{"xsxx":{"XH":"test"},"kbList":[]}"#, T)
+                .unwrap()
+                .1
+                .count(),
+            0
+        );
     }
     #[test]
     fn normalized_personal_week() {
-        let data: serde_json::Value =
+        let mut data: serde_json::Value =
             serde_json::from_str(include_str!("../../../../shared/cases/timetable.json")).unwrap();
-        let mut p = parse(data["raw"].to_string().as_bytes(), T).unwrap();
+        data["raw"]["xsxx"] = serde_json::json!({"XH":"test"});
+        let (_, mut p) = parse(data["raw"].to_string().as_bytes(), T).unwrap();
         let w = serde_json::to_value(p.view(Some(2)).unwrap()).unwrap();
         assert!(w["next"].is_null() && w["dates"][0].is_null());
         assert_eq!(w["courses"].as_array().unwrap().len(), 4);
@@ -287,8 +314,8 @@ mod tests {
             serde_json::to_value(p.view(Some(2)).unwrap()).unwrap()["dates"][6],
             "2027-01-03"
         );
-        let p = parse(
-            r#"{"kbList":[{"kcmc":"甲","xqj":7,"oldjc":5,"zcd":"1-6周(单)"}]}"#.as_bytes(),
+        let (_,p) = parse(
+            r#"{"xsxx":{"XH":"test"},"kbList":[{"kcmc":"甲","xqj":7,"oldjc":5,"zcd":"1-6周(单)"}]}"#.as_bytes(),
             T,
         )
         .unwrap();

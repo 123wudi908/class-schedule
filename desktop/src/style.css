@@ -93,3 +93,9 @@ dd{margin:0;overflow-wrap:anywhere}
 #confirm form{text-align:right}
 @media(max-width:920px){h1 small{display:none}.course{font-size:13px}.course em,.course i{right:2px;bottom:3px;padding:1px 2px;font-size:10px}.day{gap:3px}.active span{padding:2px 3px}footer{font-size:12px;gap:4px}output{gap:5px}}
 @media(max-height:700px){body{height:100vh}header,footer{flex-shrink:0}#grid{height:max-content}.day,.corner{background:#f7f6f3;position:sticky;top:0;z-index:3}}
+
+[hidden]{display:none!important}
+#grid:empty{display:none}
+#saved{color:var(--accent);background:#e3efeb}
+nav[hidden]+#account{margin-left:auto}
+@media(max-width:860px){#range{display:none}}
