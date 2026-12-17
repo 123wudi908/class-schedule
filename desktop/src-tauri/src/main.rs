@@ -22,5 +22,5 @@ fn main() {
             academic::academic
         ])
         .run(tauri::generate_context!())
-        .expect("无法启动课表查询预览版");
+        .expect("无法启动课表查询");
 }

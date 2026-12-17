@@ -1,4 +1,4 @@
-# Windows 预览版 2.0.4
+# Windows 2.1.0
 
 Tauri 2、Rust、SQLite、TypeScript 和系统 WebView2。首次使用请微信扫码，查询本人课表，选择学期并设置第一周周一。左右键切周，Home 返回本周，点课程查看详情。
 

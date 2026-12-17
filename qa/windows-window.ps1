@@ -16,7 +16,7 @@ public static class PreviewWindow {
 
     public static IntPtr Find(int pid) {
         IntPtr h = IntPtr.Zero;
-        while ((h = FindWindowEx(IntPtr.Zero, h, "Tauri Window", "课表查询预览版")) != IntPtr.Zero) {
+        while ((h = FindWindowEx(IntPtr.Zero, h, "Tauri Window", "课表查询")) != IntPtr.Zero) {
             int owner;
             GetWindowThreadProcessId(h, out owner);
             if (owner == pid && IsWindowVisible(h)) return h;
