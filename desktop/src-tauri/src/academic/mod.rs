@@ -56,6 +56,7 @@ pub struct State {
     http: Option<reqwest::Client>,
     options: Option<Options>,
     active: Option<AbortHandle>,
+    resumed: bool,
     current: Option<Personal>,
     pending: Option<Personal>,
 }
@@ -77,6 +78,7 @@ impl State {
     }
     pub fn disconnect(&mut self) {
         self.cancel();
+        self.resumed = false;
         self.http = None;
         self.options = None;
     }
@@ -145,6 +147,11 @@ impl State {
         Ok(answer)
     }
     fn local(&mut self, action: Action) -> Result<Answer, String> {
+        if (self.active.is_some() || self.pending.is_some())
+            && !matches!(action, Action::View { .. })
+        {
+            return Err("正在更新，请稍后再试".into());
+        }
         match action {
             Action::Restore => self.current = cache::restore(self.db()?)?,
             Action::Select { term } => {
@@ -179,17 +186,54 @@ impl State {
             self.http = Some(http_client(session.0.clone()).map_err(|_| "教务网络初始化失败")?)
         }
         let http = self.http.clone().unwrap();
+        let action = if matches!(action, Action::Resume) {
+            if self.resumed {
+                return Err(CANCEL.into());
+            }
+            self.resumed = true;
+            match self.current.clone() {
+                Some(p) if cache::claim(self.db()?, &p)? => Action::Fetch {
+                    term: p.term,
+                    start: p.data.start(),
+                },
+                _ => Action::Resume,
+            }
+        } else {
+            action
+        };
+        let cold = self.options.is_none();
         if let Action::Fetch { term, .. } = &action {
-            if !self.options.as_ref().is_some_and(|o| o.supports(*term)) {
+            if cold && self.current.as_ref().map(|p| p.term) != Some(*term)
+                || self.options.as_ref().is_some_and(|o| !o.supports(*term))
+            {
                 return Err("所选学期不可用，请重新选择".into());
             }
         }
         let task = tauri::async_runtime::spawn(async move {
             tokio::time::timeout(Duration::from_secs(50), async {
                 match action {
+                    Action::Resume => {
+                        client::enter(&http).await?;
+                        Ok(Loaded::Checked)
+                    }
                     Action::Terms => Ok(Loaded::Terms(client::terms(&http).await?)),
                     Action::Fetch { term, start } => {
-                        let (owner, mut data) = client::fetch(&http, term).await?;
+                        if cold && !client::terms(&http).await?.supports(term) {
+                            return Err("所选学期不可用，请重新选择".into());
+                        }
+                        let (owner, mut data) = match client::fetch(&http, term).await {
+                            Err(e) if e == EXPIRED => {
+                                client::enter(&http).await?;
+                                client::fetch(&http, term).await.map_err(|e| {
+                                    if e == EXPIRED {
+                                        "教务认证异常，请稍后再试".to_string()
+                                    } else {
+                                        e
+                                    }
+                                })?
+                            }
+                            other => other?,
+                        };
                         data.set_start(start.as_deref())?;
                         Ok(Loaded::Fetched(Personal {
                             owner,
@@ -217,6 +261,7 @@ impl State {
         }
         self.active = None;
         match result? {
+            Loaded::Checked => Ok(Answer::Checked),
             Loaded::Terms(options) => {
                 self.options = Some(options.clone());
                 Ok(Answer::Terms { options })
@@ -227,12 +272,14 @@ impl State {
 }
 
 enum Loaded {
+    Checked,
     Terms(Options),
     Fetched(Personal),
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind")]
 pub enum Action {
+    Resume,
     Restore,
     Select { term: Term },
     Clear,
@@ -246,6 +293,7 @@ pub enum Action {
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 pub enum Answer {
+    Checked,
     Empty,
     Terms {
         options: Options,
@@ -270,11 +318,11 @@ pub async fn academic(
     action: Action,
 ) -> Result<Answer, String> {
     match action {
-        Action::Terms | Action::Fetch { .. } => {
+        Action::Resume | Action::Terms | Action::Fetch { .. } => {
             let task = state.with_study(generation, |s, session| s.launch(session, action))?;
             let id = task.inner().id();
             let result = task.await.unwrap_or_else(|_| Err(CANCEL.into()));
-            state.with_study(generation, |s, _| s.complete(id, result))
+            state.complete_request(generation, |s, _| s.complete(id, result))
         }
         Action::Restore
         | Action::View { .. }
@@ -411,6 +459,30 @@ mod tests {
         assert_eq!(cache::terms(s.db().unwrap(), "sample").unwrap().len(), 2);
     }
 
+    #[test]
+    fn daily_refresh_is_scoped_and_throttled() {
+        let mut s = State::default();
+        let mut p = sample(json!({"kbList":[]}));
+        let today = chrono::Local::now().date_naive();
+        p.updated = format!("{} 00:01:00", today);
+        cache::save(s.db().unwrap(), &p, false).unwrap();
+        assert!(!cache::claim(s.db().unwrap(), &p).unwrap());
+        p.updated = format!("{} 23:59:59", today.pred_opt().unwrap());
+        cache::save(s.db().unwrap(), &p, false).unwrap();
+        assert!(cache::claim(s.db().unwrap(), &p).unwrap());
+        assert!(!cache::claim(s.db().unwrap(), &p).unwrap());
+        assert_eq!(
+            cache::restore(s.db().unwrap()).unwrap().unwrap().updated,
+            p.updated
+        );
+        let mut other = p.clone();
+        other.term.term = 12;
+        cache::save(s.db().unwrap(), &other, false).unwrap();
+        assert!(cache::claim(s.db().unwrap(), &other).unwrap());
+        other.owner = "another".into();
+        cache::save(s.db().unwrap(), &other, false).unwrap();
+        assert!(cache::claim(s.db().unwrap(), &other).unwrap());
+    }
     #[test]
     fn cancel_and_late_result() {
         let mut s = State::default();

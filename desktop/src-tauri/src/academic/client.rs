@@ -32,7 +32,8 @@ async fn send(build: impl Fn() -> RequestBuilder, retry: bool) -> Result<Respons
     let r = result.map_err(|e| transport(e.is_timeout()))?;
     match r.status().as_u16() {
         200 | 301 | 302 | 303 | 307 | 308 => Ok(r),
-        401 => Err(EXPIRED.into()),
+        401 if r.url().host_str() == Some("authserver.unn.edu.cn") => Err(EXPIRED.into()),
+        401 => Err(SERVICE.into()),
         403 => Err("学校未授权当前账号访问个人课表".into()),
         404 => Err("未找到教务课表服务".into()),
         _ => Err(SERVICE.into()),
@@ -100,7 +101,7 @@ fn check_html(html: &str) -> Result<(), String> {
     }
     Ok(())
 }
-async fn enter(client: &Client) -> Result<(), String> {
+pub(super) async fn enter(client: &Client) -> Result<(), String> {
     let mut u = Url::parse(ENTRY).unwrap();
     for _ in 0..10 {
         // 正常 SSO 会经登录入口再次跳转。仅最终落到登录表单才判失效。
@@ -112,7 +113,14 @@ async fn enter(client: &Client) -> Result<(), String> {
         if u.host_str() == Some("jw.unn.edu.cn") && u.path() == "/xtgl/index_initMenu.html" {
             return Ok(());
         }
-        check_html(&String::from_utf8_lossy(&read(r).await?))?;
+        let body = read(r).await?;
+        let html = String::from_utf8_lossy(&body);
+        if let Err(e) = check_html(&html) {
+            if e == EXPIRED && u.host_str() != Some("authserver.unn.edu.cn") {
+                return Err(SERVICE.into());
+            }
+            return Err(e);
+        }
         return Err("教务单点登录未完成，请核对学校授权".into());
     }
     Err("教务登录跳转次数过多".into())
@@ -182,8 +190,10 @@ fn options(html: &str) -> Result<Options, String> {
 }
 pub(super) async fn terms(client: &Client) -> Result<Options, String> {
     enter(client).await?;
-    let bytes = read(send(|| client.get(PAGE).header(header::REFERER, INDEX), true).await?).await?;
-    options(&String::from_utf8_lossy(&bytes))
+    let result = read(send(|| client.get(PAGE).header(header::REFERER, INDEX), true).await?).await;
+    result
+        .and_then(|bytes| options(&String::from_utf8_lossy(&bytes)))
+        .map_err(|e| if e == EXPIRED { SERVICE.into() } else { e })
 }
 
 pub(super) fn parse(bytes: &[u8], term: Term) -> Result<(String, Preview), String> {

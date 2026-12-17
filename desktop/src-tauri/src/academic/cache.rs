@@ -22,6 +22,15 @@ pub(super) fn open(path: &Path) -> Result<Connection, String> {
     ",
     )
     .map_err(db)?;
+    if !conn
+        .prepare("SELECT * FROM timetable")
+        .map_err(db)?
+        .column_names()
+        .contains(&"attempt")
+    {
+        conn.execute_batch("ALTER TABLE timetable ADD COLUMN attempt INTEGER")
+            .map_err(db)?;
+    }
     Ok(conn)
 }
 
@@ -163,4 +172,26 @@ pub(super) fn clear(conn: &mut Connection, p: &Personal) -> Result<Option<Person
     };
     tx.commit().map_err(db)?;
     Ok(next)
+}
+
+// 自动刷新单独限频，失败不改变 updated。条件更新避免短时间重开重复拉取。
+pub(super) fn claim(conn: &Connection, p: &Personal) -> Result<bool, String> {
+    let now = chrono::Local::now();
+    if p.updated.starts_with(&now.date_naive().to_string()) {
+        return Ok(false);
+    }
+    let n = conn
+        .execute(
+            "UPDATE timetable SET attempt=?1 WHERE owner=?2 AND year=?3 AND term=?4
+        AND selected=1 AND updated=?5 AND (attempt IS NULL OR attempt<=?1-300 OR attempt>?1)",
+            params![
+                now.timestamp(),
+                p.owner,
+                p.term.year,
+                p.term.term,
+                p.updated
+            ],
+        )
+        .map_err(db)?;
+    Ok(n == 1)
 }

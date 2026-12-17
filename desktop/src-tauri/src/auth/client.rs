@@ -1,8 +1,5 @@
 use super::Phase::{self, *};
-use reqwest::{
-    cookie::{CookieStore, Jar},
-    header, redirect, Client, Url,
-};
+use reqwest::{cookie::CookieStore, header, redirect, Client, Url};
 use std::{sync::Arc, time::Duration};
 
 pub(super) const LOGIN: &str = "https://authserver.unn.edu.cn/authserver/login";
@@ -31,20 +28,50 @@ pub(super) trait Transport {
     fn session(&self) -> Option<Session>;
 }
 
-// 唯一跨越扫码任务生命周期的对象。仅保留 CAS 域的内存 Cookie。
+// 保留学校下发的绝对到期时间，恢复时不重新计算 Max-Age。
+#[derive(Default)]
+pub(crate) struct Jar(pub std::sync::Mutex<cookie_store::CookieStore>);
+impl CookieStore for Jar {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &header::HeaderValue>, url: &Url) {
+        let Ok(mut store) = self.0.lock() else { return };
+        for h in headers {
+            if let Ok(s) = h.to_str() {
+                if let Ok(cookie) = cookie_store::Cookie::parse(s, url) {
+                    if cookie.name() != "CASTGC" || url.host_str() == Some("authserver.unn.edu.cn")
+                    {
+                        let _ = store.insert(cookie.into_owned(), url);
+                    }
+                }
+            }
+        }
+    }
+    fn cookies(&self, url: &Url) -> Option<header::HeaderValue> {
+        let store = self.0.lock().ok()?;
+        let value = store
+            .get_request_values(url)
+            .filter(|(k, _)| *k != "CASTGC" || url.host_str() == Some("authserver.unn.edu.cn"))
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if value.is_empty() {
+            None
+        } else {
+            header::HeaderValue::from_str(&value).ok()
+        }
+    }
+}
 pub(crate) struct Session(pub Arc<Jar>);
 impl Session {
+    pub fn ticket(&self) -> Option<cookie_store::Cookie<'static>> {
+        let store = self.0 .0.lock().ok()?;
+        store
+            .matches(&Url::parse(LOGIN).ok()?)
+            .into_iter()
+            .find(|c| c.name() == "CASTGC" && !c.value().is_empty())
+            .cloned()
+    }
     pub fn valid(&self) -> bool {
-        let Some(cookies) = self.0.cookies(&Url::parse(LOGIN).unwrap()) else {
-            return false;
-        };
-        cookies.to_str().is_ok_and(|s| {
-            s.split(';').any(|p| {
-                p.trim()
-                    .strip_prefix("CASTGC=")
-                    .is_some_and(|v| !v.is_empty())
-            })
-        })
+        self.ticket().is_some()
     }
 }
 

@@ -1,5 +1,5 @@
 use super::{client::*, *};
-use reqwest::{cookie::Jar, Url};
+use reqwest::Url;
 use std::{collections::VecDeque, time::Duration};
 use tauri::async_runtime::block_on;
 
@@ -26,10 +26,14 @@ fn redirect(to: &str) -> Result<Reply, Phase> {
 }
 fn session() -> Session {
     let jar = Arc::new(Jar::default());
-    jar.add_cookie_str(
-        "CASTGC=synthetic; Secure; Path=/authserver",
-        &url(LOGIN).unwrap(),
-    );
+    jar.0
+        .lock()
+        .unwrap()
+        .parse(
+            "CASTGC=synthetic; Secure; Path=/authserver",
+            &url(LOGIN).unwrap(),
+        )
+        .unwrap();
     Session(jar)
 }
 impl Transport for Fake {
@@ -251,4 +255,42 @@ fn close_window() {
 #[test]
 fn shutdown_in_flight() {
     cancellation(true)
+}
+
+#[test]
+#[cfg(windows)]
+fn protected_restore_logout() {
+    let path = std::env::temp_dir().join(format!("synthetic-{}.dpapi", std::process::id()));
+    let mut f = Flow::default();
+    f.vault = Some(path.clone());
+    let id = f.start(false).unwrap();
+    f.finish(id, Ok(session()));
+    assert_eq!(f.phase, Success);
+    drop(f);
+    assert!(!std::fs::read(&path)
+        .unwrap()
+        .windows(9)
+        .any(|v| v == b"synthetic"));
+    let auth = Auth::default();
+    auth.0.lock().unwrap().vault = Some(path.clone());
+    assert_eq!(auth.action(Action::Restore).unwrap().phase, Pending);
+    assert!(auth.with_study(1, |_, s| Ok(s.valid())).unwrap());
+    auth.action(Action::Logout).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+#[cfg(windows)]
+fn offline_keeps_ticket_expiry_removes_it() {
+    let path = std::env::temp_dir().join(format!("offline-{}.dpapi", std::process::id()));
+    vault::save(&path, &session()).unwrap();
+    let auth = Auth::default();
+    auth.0.lock().unwrap().vault = Some(path.clone());
+    let id = auth.action(Action::Restore).unwrap().generation;
+    let fail = |err: &str| auth.complete_request::<()>(id, |_, _| Err(err.to_string()));
+    assert!(fail("网络连接失败").is_err());
+    assert!(vault::load(&path).unwrap().unwrap().valid());
+    assert!(fail(academic::EXPIRED).is_err());
+    assert!(!path.exists());
+    assert!(auth.with_study(id, |_, _| Ok(())).is_err());
 }

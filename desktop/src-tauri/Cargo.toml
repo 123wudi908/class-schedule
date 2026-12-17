@@ -17,7 +17,11 @@ required-features = ["desktop"]
 [build-dependencies]
 tauri-build = { version = "2", optional = true, features = [] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation"] }
+
 [dependencies]
+cookie_store = { version = "0.22", default-features = false, features = ["serde"] }
 sha2 = "0.11"
 dom_query = { version = "0.30", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "cookies"], optional = true }

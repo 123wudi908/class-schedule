@@ -2,6 +2,7 @@ mod client;
 mod login;
 #[cfg(test)]
 mod tests;
+mod vault;
 
 use crate::academic;
 use client::Http;
@@ -14,6 +15,8 @@ use Phase::*;
 pub enum Phase {
     #[default]
     Idle,
+    Pending,
+    StorageError,
     Loading,
     Waiting,
     Scanned,
@@ -27,6 +30,7 @@ pub enum Phase {
 }
 #[derive(Deserialize)]
 pub enum Action {
+    Restore,
     Start,
     Refresh,
     Read,
@@ -42,6 +46,7 @@ pub struct Status {
 
 #[derive(Default)]
 struct Flow {
+    vault: Option<std::path::PathBuf>,
     study: academic::State,
     generation: u64,
     phase: Phase,
@@ -51,6 +56,35 @@ struct Flow {
 }
 
 impl Flow {
+    fn expire(&mut self) {
+        self.stop(Idle);
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(|p| vault::clear(p).is_err())
+        {
+            self.phase = StorageError;
+        }
+    }
+    fn restore(&mut self) {
+        if self.generation != 0 {
+            return;
+        }
+        self.generation += 1;
+        let Some(path) = &self.vault else { return };
+        match vault::load(path) {
+            Ok(None) => (),
+            Ok(Some(session)) if session.valid() => {
+                self.session = Some(session);
+                self.phase = Pending
+            }
+            Ok(Some(_)) => {
+                self.expire();
+                self.phase = Expired
+            }
+            Err(()) => self.phase = StorageError,
+        }
+    }
     fn stop(&mut self, phase: Phase) {
         self.study.disconnect();
         self.generation += 1;
@@ -67,7 +101,7 @@ impl Flow {
         if !refresh
             && matches!(
                 self.phase,
-                Loading | Waiting | Scanned | Authenticating | Success
+                Loading | Waiting | Scanned | Authenticating | Success | Pending
             )
         {
             return None;
@@ -99,6 +133,14 @@ impl Flow {
                     self.phase = Failed;
                     return;
                 }
+                if self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|p| vault::save(p, &session).is_err())
+                {
+                    self.phase = StorageError;
+                    return;
+                }
                 self.session = Some(session);
                 self.phase = Success
             }
@@ -108,7 +150,7 @@ impl Flow {
 
     fn read(&mut self) -> Status {
         if self.session.as_ref().is_some_and(|s| !s.valid()) {
-            self.stop(Idle)
+            self.expire()
         }
         Status {
             generation: self.generation,
@@ -123,6 +165,7 @@ pub struct Auth(Arc<Mutex<Flow>>);
 impl Auth {
     pub fn new(path: std::path::PathBuf) -> Self {
         let mut flow = Flow::default();
+        flow.vault = Some(path.with_file_name("session.dpapi"));
         flow.study.path = path;
         Self(Arc::new(Mutex::new(flow)))
     }
@@ -149,19 +192,36 @@ impl Auth {
             return Err("会话已切换".into());
         }
         if flow.session.as_ref().is_some_and(|s| !s.valid()) {
-            flow.stop(Idle);
+            flow.expire();
             return Err(academic::EXPIRED.into());
         }
         let Flow { study, session, .. } = &mut *flow;
-        let result = f(study, session.as_ref().ok_or("请先微信登录")?);
+        let session = session.as_ref().ok_or("请先微信登录")?;
+        let result = f(study, session);
         if result
             .as_ref()
             .err()
             .is_some_and(|e| e == academic::EXPIRED)
         {
-            flow.stop(Idle)
+            flow.expire()
         }
         result
+    }
+    pub fn complete_request<T>(
+        &self,
+        generation: u64,
+        finish: impl FnOnce(&mut academic::State, &Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let answer = self.with_study(generation, finish)?;
+        let mut flow = self.0.lock().map_err(|_| "会话不可用")?;
+        if flow.generation != generation {
+            return Err("会话已切换".into());
+        }
+        if let (Some(path), Some(session)) = (&flow.vault, &flow.session) {
+            vault::save(path, session).map_err(|_| "无法保存登录状态")?;
+        }
+        flow.phase = Success;
+        Ok(answer)
     }
     pub fn shutdown(&self) {
         if let Ok(mut flow) = self.0.lock() {
@@ -172,6 +232,7 @@ impl Auth {
     fn action(&self, action: Action) -> Result<Status, ()> {
         let mut flow = self.0.lock().map_err(|_| ())?;
         match action {
+            Action::Restore => flow.restore(),
             Action::Start | Action::Refresh => {
                 if let Some(id) = flow.start(matches!(action, Action::Refresh)) {
                     let shared = self.0.clone();
@@ -195,6 +256,9 @@ impl Auth {
             }
             Action::Cancel => flow.stop(Cancelled),
             Action::Logout => {
+                if let Some(path) = &flow.vault {
+                    vault::clear(path)?;
+                }
                 flow.study.hide().map_err(|_| ())?;
                 flow.stop(Idle)
             }

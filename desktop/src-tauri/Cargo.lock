@@ -3364,6 +3364,7 @@ version = "2.0.4"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "cookie_store",
  "dom_query",
  "regex",
  "reqwest",
@@ -3374,6 +3375,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

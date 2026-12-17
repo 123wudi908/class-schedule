@@ -21,6 +21,7 @@ async function run(){
         if(cmd==='academic' && args.action.kind==='Restore')return {kind:'View',saved:[{year:2026,term:3}],term:{year:2026,term:3},updated:'test',view:w,count:1,start:w.dates[0]}
         if(cmd!=='login_action')throw Error('未知命令')
         const a=args.action
+        if(a==='Restore')return {phase:'Idle',generation:1}
         window.calls.push(a)
         if(a==='Logout'||a==='Cancel')return {phase:'Idle'}
         if(a==='Read')return {phase:window.phase,generation:1}

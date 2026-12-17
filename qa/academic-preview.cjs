@@ -16,10 +16,12 @@ async function run(){
       const first={year:2026,term:3}, other={year:2026,term:12}
       window.fetches=0
       window.__TAURI__={core:{invoke:async(cmd,a)=>{
+        if(cmd==='login_action' && a.action==='Restore')return {phase:sessionStorage.saved?'Pending':'Idle',generation:1}
         if(cmd==='login_action')return {phase:a.action==='Logout'?'Idle':'Success',generation:1}
         if(cmd!=='academic')throw Error(cmd)
         const action=a.action
         if(action.kind==='Restore' && !sessionStorage.saved || action.kind==='Clear')return {kind:'Empty'}
+        if(action.kind==='Resume')throw '网络连接失败'
         if(action.kind==='Apply')sessionStorage.saved='1'
         if(action.kind==='Terms')return {kind:'Terms',options:{years:[2026],terms:[3,12],marked:fetches?other:first,suggested:other}}
         if(action.kind==='Fetch'){
@@ -55,11 +57,16 @@ async function run(){
     assert.equal(await page.innerText('.course b'),'合成课程')
     await page.reload()
     await page.waitForSelector('.course')
-    assert.equal(await page.innerText('#demo'),'离线课表')
+    await page.waitForSelector('#study-status.failure')
+    assert.equal(await page.innerText('#identity'),'登录状态待确认')
+    assert.equal(await page.evaluate(()=>fetches),0)
+    await page.click('#refresh')
+    assert.equal(await page.innerText('#identity'),'已登录')
+    assert.equal(await page.innerText('#study-status'),'更新成功')
     await page.click('#reset')
     await page.keyboard.press('Escape')
     assert.equal(await page.innerText('.course b'),'合成课程')
-    await page.click('#hide')
+    await page.click('#login')
     await page.waitForSelector('#empty')
     assert(await page.isHidden('#demo'))
     assert(!await page.evaluate(()=>document.body.textContent.includes('合成课程')))

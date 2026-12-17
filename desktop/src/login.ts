@@ -8,6 +8,8 @@ const box = document.querySelector<HTMLElement>('#qr-box')!
 const note = document.querySelector<HTMLElement>('#qr-note')!
 const status = document.querySelector<HTMLElement>('#auth-state')!
 const labels: Record<Phase, [string, string]> = {
+  Pending: ['', '登录状态待确认'],
+  StorageError:['登录状态不可用','无法读写本机登录状态，请检查 Windows 用户和目录权限'],
   Idle: ['', '未登录'],
   Loading: ['正在获取二维码…', '正在连接学校统一身份认证'],
   Waiting: ['', '请用微信扫码，并在手机上确认登录'],
@@ -33,7 +35,7 @@ function send(action: Action) {
 
 function account(active: boolean, generation = 0) {
   loggedIn = active
-  identity.textContent = active ? '已登录' : ''
+  identity.textContent = active ? '已登录' : '未登录'
   button.textContent = active ? '退出登录' : '微信登录'
   window.dispatchEvent(new CustomEvent('session',{detail:active ? generation : null}))
 }
@@ -41,7 +43,28 @@ export function expired() {
   loggedIn=false
   button.textContent="微信登录"
   window.dispatchEvent(new Event("expired"))
-  identity.textContent = '登录失效'
+  identity.textContent = '登录已过期'
+  button.textContent='重新扫码'
+}
+
+button.disabled=true
+export async function restoreSession(){
+  try{
+    const state=await send('Restore')
+    if(state.phase==='Pending' || state.phase==='Success'){
+      loggedIn=true
+      identity.textContent='登录状态待确认'
+      button.textContent='退出登录'
+      return state.generation
+    }
+    if(state.phase==='Expired')expired()
+    else identity.textContent=state.phase==='StorageError'?'登录状态读取失败':'未登录'
+  }catch{identity.textContent='登录状态读取失败'}
+  finally{button.disabled=false}
+  return 0
+}
+export function verified(){
+  if(loggedIn)identity.textContent='已登录'
 }
 
 function clearImage() {

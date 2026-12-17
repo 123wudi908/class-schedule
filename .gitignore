@@ -27,3 +27,4 @@ cookies*
 data/
 课表查询数据/
 private/
+*.dpapi

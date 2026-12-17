@@ -1,5 +1,5 @@
 import {study, type Term, type Options, type Personal} from './bridge.js'
-import {expired} from './login.js'
+import {expired,restoreSession,verified} from './login.js'
 
 const get = <T extends HTMLElement = HTMLButtonElement>(id:string) => document.getElementById(id) as T
 const bar = get('study'), message = get('study-status')
@@ -36,7 +36,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
       return
     }
     message.classList.add('failure')
-    message.textContent = '操作失败 · ' + (typeof error==='string' ? error : '请稍后重试')
+    message.textContent = '更新失败 · ' + (typeof error==='string' ? error : '请稍后重试')
   }
   function publish(p:Personal) {
     current=p
@@ -102,11 +102,17 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   async function run(kind:string,args={}){
     if(busy)return
     const id=++serial
-    pending(kind==='Terms'?'正在读取学校学期…':kind==='Fetch'?'正在查询本人课表…':'正在读取本地课表…',kind==='Terms'||kind==='Fetch')
+    pending(kind==='Resume'?(current?'正在确认登录及检查更新…':'正在确认登录…'):kind==='Terms'?'正在读取学校学期…':kind==='Fetch'?'正在更新课表…':'正在读取本地课表…',kind==='Terms'||kind==='Fetch'||kind==='Resume')
     try{
       const r=await call(kind,args)
       if(id!==serial)return
       pending()
+      if(r.kind==='Checked'||r.kind==='Terms'||r.kind==='Ready')verified()
+      if(r.kind==='Ready' && kind==='Resume' && r.confirm){
+        await cancel()
+        if(generation)message.textContent='返回空课表，已保留缓存。可手动刷新确认'
+        return
+      }
       if(r.kind==='Empty')reset()
       if(r.kind==='Terms')populate(r.options)
       if(r.kind==='Ready'){
@@ -116,7 +122,11 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
         }
         else await apply(false)
       }
-      if(r.kind==='View'){++navigation;publish(r)}
+      if(r.kind==='View'){
+        ++navigation
+        publish(r)
+        if(kind==='Apply')message.textContent='更新成功'
+      }
     }catch(e){
       if(id!==serial)return
       if(kind==='Apply' && !current)await browse(null)
@@ -193,5 +203,14 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     else reset()
   })
   document.addEventListener('visibilitychange',()=>{if(!document.hidden && current && !busy)tick()})
-  return {browse,restore:()=>run('Restore'),clear:()=>run('Clear')}
+  async function restore(){
+    await run('Restore')
+    generation=await restoreSession()
+    if(!generation)return
+    if(current)publish(current)
+    else reset()
+    keepWeek=current?selected():null
+    await run('Resume')
+  }
+  return {browse,restore,clear:()=>run('Clear')}
 }
