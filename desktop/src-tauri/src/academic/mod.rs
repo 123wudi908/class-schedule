@@ -44,6 +44,7 @@ impl Personal {
             updated: self.updated.clone(),
             start: self.data.start(),
             count: self.data.count(),
+            defaults: Preview::default_slots(),
             view: self.data.view(week)?,
         })
     }
@@ -115,6 +116,9 @@ impl State {
             return Err("教务账号不一致，请退出后重新扫码".into());
         }
         let old = cache::existing(self.db()?, &p)?;
+        if let Some(existing) = &old {
+            p.data.set_slots(existing.data.slots().to_vec())?;
+        }
         if p.data.start().is_none() {
             p.data
                 .set_start(old.as_ref().and_then(|v| v.data.start()).as_deref())?;
@@ -163,10 +167,21 @@ impl State {
                 self.current = cache::clear(self.db()?, &p)?;
             }
             Action::View { week } => return self.display(week),
+            Action::Slots { term, slots, week } => {
+                let mut p = self.current()?.clone();
+                if p.term != term {
+                    return Err("学期已切换，请重新打开设置".into());
+                }
+                p.data.set_slots(slots)?;
+                let result = p.view(Some(week), cache::terms(self.db()?, &p.owner)?)?;
+                cache::setting(self.db()?, &p, true)?;
+                self.current = Some(p);
+                return Ok(result);
+            }
             Action::Date { start } => {
                 let mut p = self.current()?.clone();
                 p.data.set_start(start.as_deref())?;
-                cache::date(self.db()?, &p)?;
+                cache::setting(self.db()?, &p, false)?;
                 self.current = Some(p);
             }
             _ => return Err(CANCEL.into()),
@@ -281,14 +296,31 @@ enum Loaded {
 pub enum Action {
     Resume,
     Restore,
-    Select { term: Term },
+    Select {
+        term: Term,
+    },
     Clear,
     Terms,
-    Fetch { term: Term, start: Option<String> },
+    Fetch {
+        term: Term,
+        start: Option<String>,
+    },
     Cancel,
-    Apply { confirm: bool, week: Option<u32> },
-    View { week: Option<u32> },
-    Date { start: Option<String> },
+    Apply {
+        confirm: bool,
+        week: Option<u32>,
+    },
+    View {
+        week: Option<u32>,
+    },
+    Date {
+        start: Option<String>,
+    },
+    Slots {
+        term: Term,
+        slots: Vec<timetable_preview::Slot>,
+        week: u32,
+    },
 }
 #[derive(Serialize)]
 #[serde(tag = "kind")]
@@ -308,6 +340,7 @@ pub enum Answer {
         updated: String,
         start: Option<String>,
         count: usize,
+        defaults: Vec<timetable_preview::Slot>,
         view: Week,
     },
 }
@@ -327,6 +360,7 @@ pub async fn academic(
         Action::Restore
         | Action::View { .. }
         | Action::Date { .. }
+        | Action::Slots { .. }
         | Action::Select { .. }
         | Action::Clear => state.local(generation, |s| s.local(action)),
         _ => state.with_study(generation, |s, _| match action {
@@ -354,6 +388,38 @@ mod tests {
             data: Preview::parse(&raw).unwrap(),
         }
     }
+    #[test]
+    fn custom_hours_survive_refresh_and_remain_local_to_term() {
+        let mut s = State::default();
+        let p = sample(json!({"kbList":[{"kcmc":"甲","xqj":1,"jcs":"1-4","zcd":"1周"}]}));
+        let mut slots = p.data.slots().to_vec();
+        s.stage(p.clone()).unwrap();
+        s.apply(false, None).unwrap();
+        slots[0].2 = "07:45".into();
+        slots[1].3 = "11:55".into();
+        let save = |slots| Action::Slots {
+            term: p.term,
+            slots,
+            week: 1,
+        };
+        s.local(save(slots.clone())).unwrap();
+        slots[0].3 = "10:30".into();
+        assert!(s.local(save(slots)).is_err());
+        s.stage(p.clone()).unwrap();
+        s.apply(false, None).unwrap();
+        for action in [Action::View { week: Some(1) }, Action::Restore] {
+            let view = serde_json::to_value(s.local(action).unwrap()).unwrap();
+            assert_eq!(view["view"]["sectionTimes"][0][2], "07:45");
+        }
+        let a = serde_json::to_value(s.display(Some(1)).unwrap()).unwrap();
+        assert_eq!(a["view"]["courses"][0]["endTime"], "11:55");
+        let mut other = p;
+        other.term.term = 12;
+        s.stage(other).unwrap();
+        s.apply(false, None).unwrap();
+        assert_eq!(s.current().unwrap().data.slots()[0].2, "08:20");
+    }
+
     #[test]
     fn empty_needs_confirmation() {
         let mut state = State::default();

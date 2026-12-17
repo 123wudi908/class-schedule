@@ -1,4 +1,4 @@
-import {study, type Term, type Options, type Personal} from './bridge.js'
+import {study, type Term, type Options, type Personal, type Week} from './bridge.js'
 import {expired,restoreSession,verified} from './login.js'
 
 const get = <T extends HTMLElement = HTMLButtonElement>(id:string) => document.getElementById(id) as T
@@ -57,7 +57,8 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   }
   function tick(){
     if(!current)return
-    if(!busy && !document.hidden) void browse(selected())
+    clearTimeout(clock)
+    if(!busy && !document.hidden) void browse(selected() === current.view.currentWeek ? null : selected())
     else clock=window.setTimeout(tick,60000)
   }
   async function browse(week:number|null) {
@@ -65,7 +66,25 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     try {
       const r=await call('View',{week})
       if(id===serial && turn===navigation && r.kind==='View') publish(r)
-    }catch(e){if(id===serial && turn===navigation && !busy) fail(e)}
+    }catch(e){if(id===serial && turn===navigation && !busy) {
+      fail(e)
+      clearTimeout(clock)
+      clock=window.setTimeout(tick,60000)
+    }}
+  }
+  async function saveHours(term:Term,slots:Week['sectionTimes']){
+    if(busy)throw new Error('课表更新中，请稍后保存')
+    if(!current || !same(term,current.term))throw new Error('请重新打开设置')
+    const id=++serial
+    pending('正在保存作息…')
+    try {
+      const reply=await call('Slots',{term,slots,week:selected()})
+      if(id!==serial || reply.kind!=='View')throw new Error('课表已切换，请重新打开设置')
+      ++navigation
+      publish(reply)
+    } finally {
+      if(id===serial) pending()
+    }
   }
   function populate(o:Options) {
     const old=current?.term??null
@@ -212,5 +231,5 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     keepWeek=current?selected():null
     await run('Resume')
   }
-  return {browse,restore,clear:()=>run('Clear')}
+  return {browse,restore,clear:()=>run('Clear'),current:()=>current,saveHours}
 }

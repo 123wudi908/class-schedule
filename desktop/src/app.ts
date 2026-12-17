@@ -1,5 +1,6 @@
 import {type Week, type Card} from './bridge.js'
 import {academic} from './academic.js'
+import {settings} from './settings.js'
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const grid = get('#grid')
@@ -25,7 +26,7 @@ function report(message: string) {
 
 function tint(name: string) {
   let hue = 0
-  for (const c of name) hue = (hue * 31 + c.charCodeAt(0)) % 6
+  for (const c of name) hue = (hue * 31 + c.charCodeAt(0)) % 8
   return 'tone' + hue
 }
 
@@ -107,8 +108,10 @@ function updateGrid(w: Week) {
   }
   grid.querySelectorAll('.day').forEach((head,i) => {
     const date = w.dates[i]
-    head.classList.toggle('active',date === w.now.slice(0,10))
+    const today = date === w.now.slice(0,10)
+    head.classList.toggle('active',today)
     head.lastElementChild!.textContent = date?.slice(5).replace('-','/') ?? ''
+    cells.forEach(row => row[i].classList.toggle('today',today))
   })
   const ids = new Set(w.courses.map(c => c.id))
   for (const [id, entry] of buttons) {
@@ -136,7 +139,7 @@ function updateGrid(w: Week) {
       button.style.height = 'calc(' + 100*(c.endRow-c.startRow+1) + '% - 6px)'
     }
     button.append(el('b',c.name), el('span',c.room || '教室待定'))
-    if (!stack) button.append(el('span',c.teacher || '教师待定'))
+    if (!stack) button.append(el('span',c.teacher || '教师待定','teacher'))
     if (c.ongoing || c.conflict) {
       button.append(c.conflict ? el('i', c.ongoing ? '进行中 · 冲突' : '冲突') : el('em','进行中'))
     }
@@ -162,6 +165,7 @@ const study = academic(p=>{
     get('#empty').textContent=p.count?'本周暂无课程':'该学期暂无课程'
     render(p.view)
   }else{
+    preferences.close()
     modal.close()
     confirmReset.close()
     for(const id of ['#name','#status','#detail dl','#up','#when','#clock','#range'])get(id).textContent=''
@@ -177,6 +181,7 @@ const study = academic(p=>{
   }
 },()=>selected)
 
+const preferences = settings(study)
 const load = study.browse
 for (let n=1; n<=30; n++) picker.add(new Option('第 ' + n + ' 周',String(n)))
 picker.onchange = () => load(Number(picker.value))
@@ -184,9 +189,19 @@ get('#prev').onclick = () => load(selected-1)
 get('#next').onclick = () => load(selected+1)
 get('#today').onclick = () => load(null)
 get('#retry').onclick = () => load(selected || null)
-get('#reset').onclick = () => { confirmReset.returnValue = ''; confirmReset.showModal() }
+get('#reset').onclick = () => {
+  get('#clear-target').textContent=get('#hours-term').textContent
+  preferences.close()
+  confirmReset.returnValue = ''
+  confirmReset.showModal()
+}
 confirmReset.onclose = () => { if (confirmReset.returnValue === 'reset') study.clear() }
 document.onkeydown = (event) => {
+  if (event.ctrlKey && event.key===',' && !document.querySelector('dialog[open]')) {
+    event.preventDefault()
+    get('#preferences').click()
+    return
+  }
   if (document.querySelector('dialog[open]') || event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey) return
   if (event.key === 'ArrowLeft') get('#prev').click()
   if (event.key === 'ArrowRight') get('#next').click()

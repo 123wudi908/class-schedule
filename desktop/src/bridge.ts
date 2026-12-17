@@ -41,7 +41,7 @@ export const auth = (action: Action) =>
 
 export type Term = {year:number, term:number}
 export type Options = {years:number[], terms:number[], marked:Term|null, suggested:Term|null}
-export type Personal = {kind:'View', saved:Term[], term:Term, start:string|null, updated:string, count:number, view:Week}
+export type Personal = {kind:'View', saved:Term[], term:Term, start:string|null, updated:string, count:number, view:Week, defaults: Week['sectionTimes']}
 type Reply = Personal | {kind:"Checked"} | {kind:"Empty"} | {kind:'Ready',confirm:boolean} | {kind:'Terms',options:Options} | {kind:'Cancelled'}
 export const study = (generation:number,action:Record<string,unknown>) =>
   window.__TAURI__.core.invoke<Reply>('academic',{generation,action})

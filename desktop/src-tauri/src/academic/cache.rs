@@ -31,6 +31,15 @@ pub(super) fn open(path: &Path) -> Result<Connection, String> {
         conn.execute_batch("ALTER TABLE timetable ADD COLUMN attempt INTEGER")
             .map_err(db)?;
     }
+    if !conn
+        .prepare("SELECT * FROM timetable")
+        .map_err(db)?
+        .column_names()
+        .contains(&"slots")
+    {
+        conn.execute_batch("ALTER TABLE timetable ADD COLUMN slots TEXT")
+            .map_err(db)?;
+    }
     Ok(conn)
 }
 
@@ -40,20 +49,24 @@ pub(super) fn hide(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 fn read(conn: &Connection, owner: &str, t: Term) -> Result<Option<Personal>, String> {
-    let row: Option<(Option<String>, String, String)> = conn
+    let row: Option<(Option<String>, String, String, Option<String>)> = conn
         .query_row(
-            "SELECT start,updated,payload FROM timetable WHERE owner=? AND year=? AND term=?",
+            "SELECT start,updated,payload,slots FROM timetable WHERE owner=? AND year=? AND term=?",
             params![owner, t.year, t.term],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .map_err(db)?;
-    row.map(|(start, updated, payload)| {
+    row.map(|(start, updated, payload, slots)| {
+        let mut data = Preview::decode(&payload, start.as_deref())?;
+        if let Some(raw) = slots {
+            data.set_slots(serde_json::from_str(&raw).map_err(|_| "作息格式异常")?)?;
+        }
         Ok(Personal {
             owner: owner.into(),
             term: t,
             updated,
-            data: Preview::decode(&payload, start.as_deref())?,
+            data,
         })
     })
     .transpose()
@@ -135,12 +148,20 @@ pub(super) fn save(conn: &mut Connection, p: &Personal, confirm: bool) -> Result
     .map_err(db)?;
     tx.commit().map_err(db)
 }
-pub(super) fn date(conn: &Connection, p: &Personal) -> Result<(), String> {
-    let n = conn
-        .execute(
-            "UPDATE timetable SET start=? WHERE owner=? AND year=? AND term=? AND selected=1",
-            params![p.data.start(), p.owner, p.term.year, p.term.term],
+pub(super) fn setting(conn: &Connection, p: &Personal, hours: bool) -> Result<(), String> {
+    let (sql, value) = if hours {
+        (
+            "UPDATE timetable SET slots=? WHERE owner=? AND year=? AND term=? AND selected=1",
+            Some(serde_json::to_string(p.data.slots()).map_err(|_| "作息保存失败")?),
         )
+    } else {
+        (
+            "UPDATE timetable SET start=? WHERE owner=? AND year=? AND term=? AND selected=1",
+            p.data.start(),
+        )
+    };
+    let n = conn
+        .execute(sql, params![value, p.owner, p.term.year, p.term.term])
         .map_err(db)?;
     if n != 1 {
         return Err("本地学期已切换，请重新打开".into());

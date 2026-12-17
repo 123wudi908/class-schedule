@@ -9,7 +9,7 @@
 </head>
 <body>
   <header>
-    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3m-3 3h7"/></svg>课表 <small>KEBIAO</small></h1>
+    <h1>课表</h1>
     <span id="range"></span>
     <span id="demo" hidden>缓存课表</span>
     <nav hidden aria-label="切换教学周">
@@ -20,8 +20,9 @@
     </nav>
     <div id="account">
       <span id="identity" role="status"></span>
-      <button id="hide" hidden>退出登录</button>
+      <button id="hide" hidden title="隐藏本机缓存，重新登录并查询后可查看">隐藏课表</button>
       <button id="login">微信登录</button>
+      <button id="preferences" aria-label="设置" title="设置（Ctrl + ,）" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button>
     </div>
   </header>
   <section id="study" hidden>
@@ -41,8 +42,28 @@
   <footer hidden>
     <span id="clock"></span>
     <output aria-live="polite"><strong>下一节</strong><b id="up"></b><span id="when"></span></output>
-    <button id="reset">清除本地课表</button>
   </footer>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="pref-row"><h2 id="settings-title">设置</h2><button id="close-settings" aria-label="关闭设置">×</button></div>
+    <div class="pref-row">
+      <label for="theme">外观</label>
+      <select id="theme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+    </div>
+    <p id="theme-error" role="alert" hidden>无法保存外观偏好，本次切换仅在当前窗口生效。</p>
+    <div class="pref-row"><label for="show-teachers">卡片显示教师</label><input type="checkbox" id="show-teachers" checked></div>
+    <p id="no-hours">加载课表后，可以单独设置该学期的作息时间。</p>
+    <section id="term-settings" hidden>
+      <form id="hours-form">
+        <div class="pref-row"><h3>作息时间</h3><span id="hours-term"></span></div>
+        <div class="hours-row labels"><span>节次</span><span>上课</span><span>下课</span></div>
+        <div id="hours"></div>
+        <p id="hours-message" role="status"></p>
+        <div class="pref-row"><button id="default-hours" type="button">恢复默认</button><button id="save-hours" disabled>保存作息</button></div>
+      </form>
+      <div class="pref-row data-row"><span>本学期数据</span><button id="reset">清除本地课表</button></div>
+    </section>
+    <p class="key-help">← / → 切周　 Home 回本周　 Esc 关闭弹窗</p>
+  </dialog>
   <dialog id="auth" aria-labelledby="auth-title" aria-describedby="auth-state">
     <button id="auth-close" aria-label="关闭登录" autofocus>×</button>
     <h2 id="auth-title">微信扫码登录</h2>
@@ -79,7 +100,8 @@
   </dialog>
   <dialog id="confirm">
     <h2>清除本学期的本地课表？</h2>
-    <p>本学期课程和开学日期将从本机删除，其他学期不受影响。</p>
+    <p id="clear-target"></p>
+    <p>本学期的课程、开学日期和作息设置将从本机删除，其他学期不受影响。</p>
     <form method="dialog"><button autofocus>取消</button><button value="reset">确认清除</button></form>
   </dialog>
 </body>

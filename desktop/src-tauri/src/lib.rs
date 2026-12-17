@@ -7,7 +7,7 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-type Slot = (u32, u32, String, String);
+pub type Slot = (u32, u32, String, String);
 const DEMO: &str = include_str!("../../../shared/demo/demo.json");
 const STAMP: &str = "%Y-%m-%dT%H:%M";
 
@@ -74,6 +74,30 @@ struct Schedule {
 pub struct Preview(Schedule);
 
 impl Preview {
+    pub fn default_slots() -> Vec<Slot> {
+        store::default_slots()
+    }
+    pub fn slots(&self) -> &[Slot] {
+        &self.0.slots
+    }
+    pub fn set_slots(&mut self, slots: Vec<Slot>) -> Result<(), String> {
+        let defaults = store::default_slots();
+        if slots.len() != defaults.len()
+            || slots
+                .iter()
+                .zip(defaults)
+                .any(|(a, b)| (a.0, a.1) != (b.0, b.1))
+        {
+            return Err("请保留原有六个节次组".into());
+        }
+        validate_slots(&slots)?;
+        for c in &mut self.0.courses {
+            c.start_time = slots[slot_index(&slots, c.start_section)?].2.clone();
+            c.end_time = slots[slot_index(&slots, c.end_section)?].3.clone();
+        }
+        self.0.slots = slots;
+        Ok(())
+    }
     pub fn parse(raw: &serde_json::Value) -> Result<Self, String> {
         let slots = store::default_slots();
         let (courses, warnings) = parse::parse(raw, &slots)?;
