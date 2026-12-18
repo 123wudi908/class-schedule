@@ -1,6 +1,6 @@
 # 安卓课表查询
 
-采用 Kotlin、Jetpack Compose、Material 3 和 Room，最低 Android 7.0（API 24）。当前版本 2.1.0（1024204），构建流程见[构建与复验](../docs/构建与复验.md)。
+采用 Kotlin、Jetpack Compose、Material 3 和 Room，最低 Android 7.0（API 24）。当前版本 2.1.1（1024205），构建流程见[构建与复验](../docs/构建与复验.md)。
 
 ## 首次使用
 

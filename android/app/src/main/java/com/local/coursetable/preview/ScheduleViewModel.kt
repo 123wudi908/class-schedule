@@ -193,7 +193,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                     is SchoolError -> e.hint
                     is SocketTimeoutException -> "请求超时，请稍后重试"
                     is IOException -> "连接失败，请检查网络后重试"
-                    else -> "返回数据不完整或格式异常，未更新课表"
+                    else -> "$hint 失败（${e.javaClass.simpleName}）"
                 }
                 if (automatic) mutable.value = mutable.value.copy(error = message)
                 else show(SchoolDialog.Problem(message))
@@ -262,8 +262,12 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 http.fetch(term, start, expected) to options
             }
             mutable.value = mutable.value.copy(options = options)
-            val previous = withContext(Dispatchers.IO) {
-                dao.find(fetched.owner, term.year, term.code)?.read()
+            val previous = try {
+                withContext(Dispatchers.IO) { dao.find(fetched.owner, term.year, term.code)?.read() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw SchoolError("已收到课表，本地缓存读取失败")
             }
             val table = fetched.table.copy(
                 start = if (term == old.term) start else start ?: previous?.start,

@@ -95,7 +95,14 @@ internal fun parsePersonal(text: String, term: Term, start: LocalDate?, owner: S
         checkPage(text)
         throw SchoolError("教务系统返回了网页，未收到课表")
     }
-    val raw = JSONObject(text)
+    val raw = try {
+        JSONObject(text)
+    } catch (_: org.json.JSONException) {
+        throw SchoolError(if (text.isBlank()) "教务返回空响应，请重试" else "教务返回的课表不是有效 JSON")
+    }
+    if (raw.has("error") || raw.opt("success")?.toString() == "false")
+        throw SchoolError("教务系统拒绝了查询，请核对学期")
+    val rows = raw.optJSONArray("kbList") ?: throw SchoolError("教务响应缺少课程列表 kbList")
     val id = raw.optJSONObject("xsxx")?.opt("XH")
     val account = when (id) {
         is String, is Long, is Int -> id.toString().trim()
@@ -108,27 +115,37 @@ internal fun parsePersonal(text: String, term: Term, start: LocalDate?, owner: S
     if (owner != null && key != owner) throw SchoolError("教务账号已变更，请退出后重新扫码", true)
     fun checkTerm(row: JSONObject) {
         fun matches(key: String, expected: Int) =
-            row.isNull(key) || row.opt(key) == "" || row.opt(key)?.toString() == expected.toString()
+            row.isNull(key) || row.opt(key) == "" || row.opt(key)?.toString()?.trim()?.toIntOrNull() == expected
         if (!matches("xnm", term.year) || !matches("xqm", term.code))
             throw SchoolError("返回课表与所选学期不符")
     }
     checkTerm(raw)
-    val rows = raw.getJSONArray("kbList")
-    for (i in 0 until rows.length()) checkTerm(rows.getJSONObject(i))
-    return PersonalSchedule(key, term, parseSchedule(raw, start, LocalDateTime.now()))
+    for (i in 0 until rows.length()) {
+        checkTerm(rows.optJSONObject(i) ?: throw SchoolError("第 ${i + 1} 条课程记录格式异常"))
+    }
+    val table = try {
+        parseSchedule(raw, start, LocalDateTime.now())
+    } catch (e: IllegalArgumentException) {
+        throw SchoolError(e.message?.takeIf { it.startsWith("第 ") && it.endsWith("异常") }
+            ?: "课表作息格式异常")
+    }
+    return PersonalSchedule(key, term, table)
 }
 
 internal suspend fun Transport.fetch(term: Term, start: LocalDate?, owner: String?): PersonalSchedule {
     val year = term.year
     val code = term.code
     val form = "xnm=$year&xqm=$code&kzlx=ck&xsdm=&kclbdm=&kclxdm="
-    val body = try {
-        request(TABLE, PAGE, form).academicBody().also { if (it.startsWith("<")) checkPage(it) }
+    suspend fun query(): PersonalSchedule {
+        val body = request(TABLE, PAGE, form).academicBody()
+        return parsePersonal(body, term, start, owner)
+    }
+    return try {
+        query()
     } catch (failure: SchoolError) {
         // The academic session can expire while the school sign-in is still valid.
         if (!failure.expired || !authenticated()) throw failure
         enter()
-        request(TABLE, PAGE, form).academicBody()
+        query()
     }
-    return parsePersonal(body, term, start, owner)
 }

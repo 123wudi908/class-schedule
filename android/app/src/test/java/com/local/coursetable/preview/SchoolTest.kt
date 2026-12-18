@@ -8,6 +8,37 @@ import java.time.LocalDate
 
 class SchoolTest {
     private val term = Term(2026, 3)
+    @Test fun responseErrorsDoNotContainPersonalData() {
+        fun hint(body: String) = assertThrows(SchoolError::class.java) {
+            parsePersonal(body, term, null, null)
+        }.hint
+        assertTrue(hint("{}").contains("kbList"))
+        assertTrue(hint("invalid").contains("JSON"))
+        val error = hint("""{"xsxx":{"XH":"private"},"kbList":[{"kcmc":"secret","xqj":3,"oldjc":3,"zcd":"bad"}]}""")
+        assertTrue(error.contains("第 1 条") && error.contains("zcd"))
+        assertFalse(error.contains("private") || error.contains("secret") || error.contains("bad"))
+    }
+
+    @Test fun exactSectionsOverrideUnusableDisplayText() {
+        val raw = """{"xsxx":{"XH":"test"},"kbList":[{"kcmc":"数学","xqj":3,"zcd":"1-18周","oldjc":3072,"jcs":"晚间"}]}"""
+        val table = parsePersonal(raw, term, null, null).table
+        assertEquals(12, table.entries(18).single().course.endSection)
+        assertEquals(1, table.warnings.size)
+    }
+    @Test fun desktopCompatibleWhitespace() {
+        val body = """{"xsxx":{"XH":"test"},"kbList":[{"kcmc":"数学","xqj":"3","zcd":"1-8周（单周），@9周","oldjc":5,"jcs":"1，@3"}]}""".replace('@', '\u00a0')
+        val table = parsePersonal(body, term, null, null).table
+        assertEquals(listOf(1, 3), table.entries(9).map { it.course.startSection })
+        assertTrue(table.entries(2).isEmpty())
+    }
+
+    @Test fun usableMaskWithDecoratedSections() {
+        val body = """{"xsxx":{"XH":"test"},"kbList":[{"kcmc":"数学","xqj":3,"zcd":"1-8周","oldjc":"12","jcs":"第3-4节"}]}"""
+        val course = parsePersonal(body, term, null, null).table.courses.single()
+        assertEquals(3, course.startSection)
+        assertEquals(4, course.endSection)
+    }
+
     private val options = """
         <select id=xnm><option value=2025><option selected="selected" value="2026">2026</select>
         <select name='xqm'><option value=3 selected><option value=12><option value=16></select>

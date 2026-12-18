@@ -7,17 +7,19 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-private val weekPart = Regex("""([0-9]+)(?:-([0-9]+))?周?(?:\(([单双])周?\))?""")
-private val sectionPart = Regex("""([0-9]+)(?:-([0-9]+))?节?""")
 private val digits = Regex("[0-9]+")
 private val clockTime = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
-private val whitespace = Regex("""[\s　]+""")
+
 
 private fun JSONObject.text(key: String, numeric: Boolean = false): String {
     if (isNull(key)) return ""
     val value = opt(key)
-    require(value is String || numeric && (value is Int || value is Long)) { key }
-    return value.toString().trim()
+    if (value is String) return value.trim()
+    if (numeric && value is Number) {
+        val integer = value.toLong()
+        if (value.toDouble() == integer.toDouble()) return integer.toString()
+    }
+    throw IllegalArgumentException(key)
 }
 
 private fun String.number(field: String, max: Int, min: Int = 1): Int {
@@ -26,42 +28,54 @@ private fun String.number(field: String, max: Int, min: Int = 1): Int {
     return value
 }
 
-private fun normalized(text: String) = text.replace(whitespace, "")
+// Match the desktop parser's Unicode whitespace handling, including non-breaking spaces.
+private fun normalized(text: String) = text.filterNot { it.isWhitespace() || it == '\u0085' }
     .replace('，', ',').replace('（', '(').replace('）', ')')
+    .replace('－', '-').replace('–', '-').replace('—', '-').replace('、', ',')
 
 private fun bits(mask: Int, count: Int) = (1..count).filter { mask and (1 shl (it - 1)) != 0 }
 
-private fun MatchResult.rangeOf(field: String, max: Int): IntRange {
-    val first = groupValues[1].number(field, max)
-    val last = groupValues[2].ifEmpty { groupValues[1] }.number(field, max, first)
+private fun String.interval(field: String, max: Int): IntRange {
+    val first = substringBefore('-').number(field, max)
+    val last = substringAfter('-').number(field, max, first)
     return first..last
 }
 
 private fun JSONObject.weeks(): List<Int> {
-    val text = normalized(text("zcd"))
+    val text = normalized(text("zcd")).replace("(单周)", "(单)").replace("(双周)", "(双)")
     if (text.isEmpty()) return bits(text("oldzc", true).number("oldzc", (1 shl 30) - 1), 30)
     return text.split(',').flatMap { part ->
-        val match = requireNotNull(weekPart.matchEntire(part)) { "zcd" }
-        val parity = match.groupValues[3]
-        match.rangeOf("zcd", 30).filter {
-            parity.isEmpty() || (it % 2 == 1) == (parity == "单")
-        }.also { require(it.isNotEmpty()) { "zcd" } }
+        val parity = when {
+            part.endsWith("(单)") -> 1
+            part.endsWith("(双)") -> 0
+            else -> null
+        }
+        val range = if (parity == null) part else part.dropLast(3)
+        range.removePrefix("第").removeSuffix("周").interval("zcd", 30)
+            .filter { parity == null || it % 2 == parity }
+            .also { require(it.isNotEmpty()) { "zcd" } }
     }.distinct().sorted()
 }
 
 private fun parseSections(text: String, field: String) = normalized(text).split(',').flatMap {
-    requireNotNull(sectionPart.matchEntire(it)) { field }.rangeOf(field, 15)
+    it.removePrefix("第").removeSuffix("节").interval(field, 15)
 }.distinct().sorted()
 
 private fun JSONObject.sections(warn: () -> Unit): List<IntRange> {
     val mask = text("oldjc", true).ifEmpty { "0" }.number("oldjc", 32767, 0)
-    val jcs = text("jcs", true)
-    val numbers = when {
-        mask > 0 -> bits(mask, 15).also {
-            if (jcs.isNotEmpty() && parseSections(jcs, "jcs") != it) warn()
+    val numbers = if (mask > 0) {
+        val exact = bits(mask, 15)
+        // jcs is a cross-check only when the authoritative mask is present.
+        try {
+            val jcs = text("jcs", true)
+            if (jcs.isNotEmpty() && parseSections(jcs, "jcs") != exact) warn()
+        } catch (_: IllegalArgumentException) {
+            warn()
         }
-        jcs.isNotEmpty() -> parseSections(jcs, "jcs")
-        else -> parseSections(text("jcor", true), "jcor")
+        exact
+    } else {
+        val jcs = text("jcs", true)
+        if (jcs.isNotEmpty()) parseSections(jcs, "jcs") else parseSections(text("jcor", true), "jcor")
     }
     val ranges = mutableListOf<IntRange>()
     for (section in numbers) {
@@ -137,16 +151,26 @@ internal fun parseSchedule(
     val merged = linkedMapOf<MergeKey, MutableSet<Int>>()
     val warnings = mutableListOf<String>()
     for (i in 0 until rows.length()) {
-        val row = requireNotNull(rows.optJSONObject(i)) { "kbList[$i]" }
-        val name = row.text("kcmc").also { require(it.isNotEmpty()) { "kcmc" } }
-        val day = row.text("xqj", true).number("xqj", 7)
-        val weeks = row.weeks()
-        val sections = row.sections { warnings.add("第 " + (i + 1) + " 行节次不一致，已采用 oldjc") }
-        for (range in sections) {
-            require(range.last <= blocks.last().endSection) { "节次超出作息范围" }
-            val course = Course(name, row.text("xm"), row.text("cdmc"), day, range.first, range.last, emptyList())
-            val key = MergeKey(course, row.text("jxbmc"), row.text("kch", true))
-            merged.getOrPut(key) { sortedSetOf() }.addAll(weeks)
+        try {
+            val row = requireNotNull(rows.optJSONObject(i)) { "kbList[$i]" }
+            val name = row.text("kcmc").also { require(it.isNotEmpty()) { "kcmc" } }
+            val day = row.text("xqj", true).number("xqj", 7)
+            val weeks = row.weeks()
+            val sections = row.sections { warnings.add("第 " + (i + 1) + " 行节次不一致，已采用 oldjc") }
+            for (range in sections) {
+                require(range.last <= blocks.last().endSection) { "节次超出作息范围" }
+                val course = Course(name, row.text("xm"), row.text("cdmc"), day, range.first, range.last, emptyList())
+                val key = MergeKey(course, row.text("jxbmc"), row.text("kch", true))
+                merged.getOrPut(key) { sortedSetOf() }.addAll(weeks)
+            }
+        } catch (e: IllegalArgumentException) {
+            // Report only the row index and a known field, never response values.
+            val field = when (e.message) {
+                "kcmc", "xm", "cdmc", "xqj", "zcd", "oldzc", "jcs", "jcor", "oldjc", "jxbmc", "kch",
+                "节次超出作息范围" -> e.message
+                else -> "课程记录"
+            }
+            throw IllegalArgumentException("第 ${i + 1} 条课程的 $field 异常")
         }
     }
     val courses = merged.map { (key, weeks) -> key.course.copy(weeks = weeks.toList()) }

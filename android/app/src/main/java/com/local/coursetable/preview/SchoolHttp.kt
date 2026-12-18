@@ -72,7 +72,9 @@ internal class SchoolHttp : Transport {
                 conn.useCaches = false
                 conn.connectTimeout = 8000
                 conn.readTimeout = if (url.startsWith("$POLL?")) 35000 else 15000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                // Request the same academic page and JSON variant as the desktop client.
+                val platform = if (jar === jw) "Windows NT 10.0; Win64; x64" else "Linux; Android 13"
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 ($platform) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
                 conn.setRequestProperty("Cache-Control", "no-store")
                 referer?.let { conn.setRequestProperty("Referer", it) }
                 jar.get(uri, emptyMap()).forEach { (name, values) ->
@@ -83,7 +85,9 @@ internal class SchoolHttp : Transport {
                     conn.doOutput = true
                     conn.setRequestProperty("X-Requested-With", "XMLHttpRequest")
                     conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                    conn.outputStream.use { it.write(form.toByteArray()) }
+                    val bytes = form.toByteArray(Charsets.UTF_8)
+                    conn.setFixedLengthStreamingMode(bytes.size)
+                    conn.outputStream.use { it.write(bytes) }
                 }
                 val status = conn.responseCode
                 ensureActive()
