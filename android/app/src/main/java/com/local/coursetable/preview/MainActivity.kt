@@ -1,6 +1,9 @@
 package com.local.coursetable.preview
 
 import android.os.Bundle
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -20,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -28,13 +30,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-internal val teal = Color(0xFF0F6B5C)
-internal val muted = Color(0xFF5F6159)
-internal val paper = Color(0xFFFDFCFA)
-internal val danger = Color(0xFFA8402F)
+internal val accent @Composable get() = MaterialTheme.colorScheme.primary
+internal val ink @Composable get() = MaterialTheme.colorScheme.onSurface
+internal val paper @Composable get() = MaterialTheme.colorScheme.surface
+internal val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val soft @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+internal val hairline @Composable get() = MaterialTheme.colorScheme.outlineVariant
+internal val danger @Composable get() = MaterialTheme.colorScheme.error
 internal fun LocalDate.shortDate() = "${monthValue}/$dayOfMonth"
 internal fun weekday(day: Int) = "周" + "一二三四五六日"[day - 1]
 
@@ -43,29 +51,50 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(0, 0),
-            navigationBarStyle = SystemBarStyle.light(0, 0x66000000)
-        )
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(
-                primary = teal, background = Color(0xFFF7F6F3), surface = paper,
-                onSurface = Color(0xFF1A1B18), error = danger
-            )) {
+            val appearance by model.appearance.collectAsStateWithLifecycle()
+            val dark = appearance.theme == 2 || (appearance.theme == 0 && androidx.compose.foundation.isSystemInDarkTheme())
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            val palette = if (dark) darkColorScheme(primary = Color(0xffa8bdff), onPrimary = Color.Black,
+                surface = Color(0xff101521), background = Color(0xff101521))
+            else lightColorScheme(primary = Color(0xff345ee8), onPrimary = Color.White, surface = Color.White,
+                background = Color.White, onSurface = Color(0xff15223d), onSurfaceVariant = Color(0xff64728a),
+                surfaceContainer = Color(0xfff3f6fc), outlineVariant = Color(0xffe8edf5), error = Color(0xffc4372b))
+            CompositionLocalProvider(LocalTeachers provides appearance.teachers, LocalDark provides dark) {
+            MaterialTheme(colorScheme = palette) {
                 val state by model.state.collectAsStateWithLifecycle()
+                LaunchedEffect(state.term, state.signedIn, state.busy) {
+                    if (state.term != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            model.tick()
+                            model.autoRefresh()
+                            delay(60_000L - System.currentTimeMillis() % 60_000L)
+                        }
+                    }
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
                         when {
-                            state.busy -> CircularProgressIndicator()
+                            state.busy && state.table == null -> CircularProgressIndicator()
                             state.table == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(state.error.orEmpty(), color = danger)
-                                Button(onClick = { model.load() }) { Text("重试") }
-                                TextButton(onClick = { model.load(true) }) { Text("重置演示数据") }
+                                Text("课表查询", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                                Text(state.error ?: if (state.signedIn) "请选择学期查询课表" else "登录后同步课表，之后可离线查看",
+                                    Modifier.padding(vertical = 16.dp), color = muted)
+                                Button(onClick = model::openSchool) {
+                                    Text(if (state.signedIn) "查询课表" else "微信登录")
+                                }
+                                if (state.signedIn) TextButton(onClick = { model.logout() }) { Text("退出登录") }
+                                TextButton(onClick = model::preferences) { Text("设置") }
                             }
-                            else -> Schedule(state.table!!, state.week, state.error, model::selectWeek) {
-                                model.load(true)
+                            else -> key(state.term) {
+                                Schedule(state.table!!, state, model)
                             }
                         }
+                        SchoolPanel(state, model)
+                    }
                     }
                 }
             }
@@ -74,14 +103,15 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Schedule(
-    table: Timetable, week: Int, error: String?, select: (Int) -> Unit, reset: () -> Unit
-) {
+private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleViewModel) {
+    val select = model::selectWeek
+    val week = state.week
+    val error = state.error
     var picker by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable(week) { mutableStateOf<Int?>(null) }
     val entries = remember(table, week) { table.entries(week) }
     val current = table.currentWeek
-    val enlarged = LocalDensity.current.fontScale > 1.25f
+    var menu by remember { mutableStateOf(false) }
     val last = maxOf(30, current ?: 1)
     val firstDate = table.date(week, 1)
     val range = if (firstDate == null) "开学日未设置"
@@ -100,29 +130,45 @@ private fun Schedule(
                 ) { _, delta -> drag += delta }
             }
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clickable(onClickLabel = "选择周次") { picker = true }
-                .padding(horizontal = 8.dp, vertical = 5.dp)) {
-                Text("第${week}周 ▾", fontWeight = FontWeight.Bold,
-                    fontSize = if (enlarged) 15.sp else 20.sp, maxLines = 1)
-                Text(range, color = muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
+        Row(Modifier.fillMaxWidth().padding(start = 9.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable(onClickLabel = "选择周次") { picker = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("第 $week 周", fontWeight = FontWeight.Bold, fontSize = 24.sp, maxLines = 1)
+                    Text(" ▾", color = accent, fontSize = 16.sp)
+                }
+                Text(range, color = muted, fontSize = 12.sp, maxLines = 1)
             }
             WeekArrow("‹", "上一周", week > 1) { select(week - 1) }
-            TextButton(
-                onClick = { current?.let(select) }, enabled = current != null,
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Text(when (current) {
-                    null -> if (table.start == null) "未设置" else "未开学"
-                    week -> "本周"
-                    else -> if (enlarged) "回本周" else "回第 ${current} 周"
-                }, maxLines = 1)
+            TextButton(onClick = { current?.let(select) }, enabled = current != null,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                colors = ButtonDefaults.textButtonColors(containerColor = accent.copy(.10f))) {
+                Text(if (current == null) "待定" else "本周", fontWeight = FontWeight.SemiBold)
             }
             WeekArrow("›", "下一周", week < last) { select(week + 1) }
+            Box {
+                IconButton(onClick = { menu = true },
+                    modifier = Modifier.semantics { contentDescription = "课表菜单" }) {
+                    val color = ink
+                    Canvas(Modifier.size(24.dp)) {
+                        for (i in -1..1) drawCircle(color, 2.dp.toPx(), center + Offset(i * 7.dp.toPx(), 0f))
+                    }
+                }
+                DropdownMenu(menu, { menu = false }, containerColor = paper, shape = RoundedCornerShape(18.dp)) {
+                    Text(state.term?.label.orEmpty(), color = muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    HorizontalDivider(color = hairline)
+                    if (state.signedIn) DropdownMenuItem(text = { Text("刷新课表") }, onClick = {
+                        menu = false
+                        state.term?.let { model.query(it, table.start) }
+                    })
+                    DropdownMenuItem(text = { Text(if (state.signedIn) "学期设置" else "微信登录") },
+                        onClick = { menu = false; model.openSchool() })
+                    DropdownMenuItem(text = { Text("外观与作息") }, onClick = { menu = false; model.preferences() })
+                }
+            }
         }
-        if (error != null) {
-            Text("$error · 重试", color = danger, modifier = Modifier.clickable(onClick = reset).padding(6.dp))
-        }
+        if (error != null) Text(error, color = danger, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
         NextLine(table)
         WeekGrid(table, week, entries) { chosen = it.index }
     }
@@ -130,29 +176,36 @@ private fun Schedule(
         AlertDialog(
             onDismissRequest = { picker = false },
             containerColor = paper,
-            title = { Text("选择周次") },
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("选择周次", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("离线演示  ·  ${table.now.toLocalDate()} ${table.now.toLocalTime()}", color = muted)
+                    Text((state.term?.label ?: "课表") + "  ·  ${table.now.toLocalDate()}",
+                        color = muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
                     table.warnings.forEach { Text(it, color = danger) }
                     (1..30).chunked(5).forEach { weeks ->
                         Row {
                             weeks.forEach { number ->
                                 TextButton(
                                     modifier = Modifier.weight(1f)
-                                        .background(if (number == week) teal else Color.Transparent, RoundedCornerShape(14.dp)),
+                                        .background(if (number == week) ink else Color.Transparent, RoundedCornerShape(8.dp)),
                                     contentPadding = PaddingValues(0.dp),
                                     onClick = { picker = false; select(number) }
                                 ) {
-                                    Text("$number", color = if (number == week) Color.White else teal)
+                                    Text("$number", color = if (number == week) paper else ink)
                                 }
                             }
                         }
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { picker = false; reset() }) { Text("重置演示数据") } },
-            confirmButton = { TextButton(onClick = { picker = false }) { Text("关闭") } }
+            dismissButton = {
+                Text("更新于 " + state.updated, color = muted, fontSize = 12.sp)
+            },
+            confirmButton = {
+                TextButton(onClick = { picker = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = ink)) { Text("关闭") }
+            }
         )
     }
     entries.firstOrNull { it.index == chosen }?.let {
@@ -163,7 +216,7 @@ private fun Schedule(
 @Composable
 private fun WeekArrow(glyph: String, label: String, enabled: Boolean, action: () -> Unit) {
     IconButton(onClick = action, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) {
-        Text(glyph, fontSize = 28.sp, lineHeight = 32.sp)
+        Text(glyph, fontSize = 28.sp, lineHeight = 32.sp, color = if (enabled) ink else muted.copy(alpha = .4f))
     }
 }
 
@@ -171,20 +224,28 @@ private fun WeekArrow(glyph: String, label: String, enabled: Boolean, action: ()
 private fun NextLine(table: Timetable) {
     val next = remember(table) { table.nextCourse() }
     Row(
-        Modifier.fillMaxWidth().background(Color(0xFFE4EAE7), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
+            .background(soft, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("演示 · 下一节", color = teal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        val blue = accent
+        Canvas(Modifier.size(17.dp)) {
+            val w = 1.6.dp.toPx()
+            drawCircle(blue, size.width / 2 - w, style = Stroke(w))
+            drawLine(blue, center, center - Offset(0f, 4.dp.toPx()), w)
+            drawLine(blue, center, center + Offset(3.dp.toPx(), 2.dp.toPx()), w)
+        }
+        Text("下一节", color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         if (next == null) {
             Text(if (table.start == null) "开学日未设置" else "暂无后续课程", fontSize = 12.sp)
         } else {
             val date = next.at.toLocalDate()
             val day = if (date == table.now.toLocalDate()) "今天" else date.shortDate()
-            Text("${next.course.name}  ${next.course.room.ifBlank { "待定" }}", Modifier.weight(1f),
-                fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$day ${next.at.format(DateTimeFormatter.ofPattern("HH:mm"))}", color = muted, fontSize = 12.sp)
+            Text("${next.course.name} · ${next.course.room.ifBlank { "待定" }}", Modifier.weight(1f),
+                fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$day ${next.at.format(DateTimeFormatter.ofPattern("HH:mm"))}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

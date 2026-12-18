@@ -1,0 +1,150 @@
+package com.local.coursetable.preview
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import java.time.LocalDate
+
+internal data class Appearance(val theme: Int, val teachers: Boolean)
+internal val LocalTeachers = compositionLocalOf { true }
+internal val LocalDark = compositionLocalOf { false }
+
+internal fun editedTimes(blocks: List<SectionTime>, values: List<String>): List<SectionTime> {
+    val times = JSONArray()
+    blocks.forEachIndexed { i, block ->
+        times.put(JSONArray().put(block.startSection).put(block.endSection)
+            .put(values[i * 2]).put(values[i * 2 + 1]))
+    }
+    return parseTimes(times)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
+    val appearance by model.appearance.collectAsState()
+    var screen by rememberSaveable { mutableStateOf("设置") }
+    val table = state.table
+    fun back() { screen = "设置" }
+    val close = { if (screen == "设置") model.dismiss() else back() }
+    var date by rememberSaveable { mutableStateOf(table?.start?.toString().orEmpty()) }
+    val monday = runCatching { LocalDate.parse(date) }.getOrNull()
+    val validDate = date.isBlank() || monday?.dayOfWeek?.value == 1
+    val blocks = table?.sectionTimes.orEmpty()
+    fun fields(times: List<SectionTime>) = ArrayList(times.flatMap { listOf(it.start.toString(), it.end.toString()) })
+    var values by rememberSaveable { mutableStateOf(fields(blocks)) }
+    val times = remember(values) { runCatching { editedTimes(blocks, values) }.getOrNull() }
+    ModalBottomSheet(onDismissRequest = model::dismiss, containerColor = paper,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).imePadding().padding(bottom = 18.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(screen, Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = close) { Text(if (screen == "设置") "关闭" else "返回") }
+            }
+            key(screen) {
+            Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (screen) {
+                    "清除本地数据" -> Text("将退出登录并删除本机所有账号的课表和学期设置。此操作不可撤销。")
+                    "开学日" -> {
+                        OutlinedTextField(date, { date = it }, singleLine = true,
+                            label = { Text("第一周周一 YYYY-MM-DD") }, isError = !validDate)
+                        Text(if (validDate) "留空可清除开学日" else "请填写有效的周一日期", color = if (validDate) muted else danger)
+                    }
+                    "本学期作息" -> {
+                        Text("使用 24 小时制，例如 08:20", color = muted)
+                        blocks.forEachIndexed { i, block ->
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("${block.startSection}–${block.endSection}", Modifier.width(44.dp))
+                                repeat(2) { j ->
+                                    val k = i * 2 + j
+                                    OutlinedTextField(values[k], { input ->
+                                        values = ArrayList(values).apply { set(k, input) }
+                                    }, Modifier.weight(1f), singleLine = true,
+                                        label = { Text(if (j == 0) "开始" else "结束") })
+                                }
+                            }
+                        }
+                        if (times == null) Text("请检查时间格式、先后顺序和重叠时段", color = danger)
+                        TextButton(onClick = { values = fields(parseTimes(JSONArray(defaultTimes))) }) { Text("恢复默认作息") }
+                    }
+                    else -> {
+                        Text("外观", color = muted, fontSize = 13.sp)
+                        Row(Modifier.fillMaxWidth().background(soft, RoundedCornerShape(15.dp)).padding(4.dp)) {
+                            listOf("跟随系统", "浅色", "深色").forEachIndexed { index, label ->
+                                val selected = appearance.theme == index
+                                Surface(onClick = { model.appearance(appearance.copy(theme = index)) },
+                                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) paper else soft, shadowElevation = if (selected) 2.dp else 0.dp) {
+                                    Box(Modifier.heightIn(min = 42.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, fontSize = 14.sp, color = if (selected) accent else muted)
+                                    }
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("课程卡片显示教师", Modifier.weight(1f), fontSize = 15.sp)
+                            Switch(appearance.teachers, { model.appearance(appearance.copy(teachers = it)) })
+                        }
+                        if (table != null) {
+                            Text("我的课表", color = muted, fontSize = 13.sp)
+                            Column(Modifier.fillMaxWidth().background(soft, RoundedCornerShape(18.dp))) {
+                                state.saved.forEach { term ->
+                                    SettingLine(term.label, if (term == state.term) "当前" else "切换",
+                                        enabled = term != state.term) { model.switchTo(term) }
+                                }
+                                SettingLine("开学日", table.start?.toString() ?: "未设置") { screen = "开学日" }
+                                SettingLine("本学期作息", "${blocks.size} 个时段") { screen = "本学期作息" }
+                            }
+                            Text("更新于 ${state.updated} · " + if (state.signedIn) "每日自动刷新" else "离线查看",
+                                color = muted, fontSize = 12.sp)
+                        }
+                        UpdateLine()
+                        HorizontalDivider(color = hairline)
+                        if (state.signedIn || table != null) {
+                            SettingLine("退出登录并隐藏课表", "") { model.logout() }
+                        }
+                        TextButton(onClick = { screen = "清除本地数据" }) { Text("清除本地数据", color = danger) }
+                    }
+                }
+            }
+            }
+            if (screen != "设置") {
+                val clear = screen == "清除本地数据"
+                Button(onClick = {
+                    when (screen) {
+                        "清除本地数据" -> model.logout(true)
+                        "本学期作息" -> times?.let(model::setTimes)
+                        "开学日" -> model.setStart(monday)
+                    }
+                }, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().heightIn(min = 50.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    enabled = clear || if (screen == "开学日") validDate else times != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (clear) danger else accent)) {
+                    Text(if (clear) "确认删除" else "保存")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingLine(title: String, value: String, enabled: Boolean = true, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = action)
+        .padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontSize = 15.sp)
+        Text(value + if (enabled) "  ›" else "", color = if (enabled) muted else accent, fontSize = 14.sp)
+    }
+}

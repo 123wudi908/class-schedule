@@ -1,48 +1,136 @@
 package com.local.coursetable.preview
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
 
-data class ScheduleState(
+internal sealed interface SchoolDialog {
+    class Progress(val hint: String, val qr: Bitmap? = null) : SchoolDialog
+    class Problem(val hint: String) : SchoolDialog
+    data object Preferences : SchoolDialog
+    data object Settings : SchoolDialog
+    data object ConfirmEmpty : SchoolDialog
+}
+
+internal data class ScheduleState(
     val table: Timetable? = null,
+    val saved: List<Term> = emptyList(),
+    val updated: String = "",
     val week: Int = 1,
     val busy: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val signedIn: Boolean = false,
+    val options: TermOptions? = null,
+    val term: Term? = null,
+    val dialog: SchoolDialog? = null
 )
 
-class ScheduleViewModel(application: Application) : AndroidViewModel(application) {
+internal class ScheduleViewModel(application: Application) : AndroidViewModel(application) {
     private val mutable = MutableStateFlow(ScheduleState())
     val state = mutable.asStateFlow()
+    private var session: SchoolHttp? = null
+    private var owner: String? = null
+    private var pending: PersonalSchedule? = null
+    private var task: Job? = null
+    private val network = Mutex()
 
-    init {
-        load()
+    private val db = PersonalStore.get(application)
+    private val dao = db.dao()
+    private var cached: SavedTerm? = null
+    private val prefs = application.getSharedPreferences("appearance", 0)
+    private val _appearance = MutableStateFlow(Appearance(prefs.getInt("theme", 0), prefs.getBoolean("teachers", false)))
+    val appearance = _appearance.asStateFlow()
+
+    fun appearance(value: Appearance) {
+        _appearance.value = value
+        prefs.edit().putInt("theme", value.theme).putBoolean("teachers", value.teachers).apply()
     }
 
-    fun load(reset: Boolean = false) {
-        val old = mutable.value
-        if (old.busy) return
-        mutable.value = old.copy(busy = true, error = null)
-        viewModelScope.launch {
-            try {
-                val table = withContext(Dispatchers.IO) {
-                    val repository = DemoRepository(getApplication<Application>())
-                    if (reset) repository.reset() else repository.load()
+    init {
+        local {
+            val active = withContext(Dispatchers.IO) { dao.active() }
+            if (active != null) {
+                val row = withContext(Dispatchers.IO) {
+                    requireNotNull(dao.find(active.owner, active.year, active.code))
                 }
-                mutable.value = ScheduleState(table, table.currentWeek ?: 1)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                val error = if (reset) "重置失败，已保留原课表" else "无法读取演示课表"
-                mutable.value = old.copy(error = error)
+                restoreRow(row)
+                val http = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val sealed = active.encrypted ?: return@runCatching null
+                        SchoolHttp().takeIf { it.restore(SessionVault.open(active.owner, sealed)) }
+                    }.getOrNull()
+                }
+                session = http
+                mutable.value = mutable.value.copy(signedIn = http != null)
             }
         }
+    }
+
+    private fun local(block: suspend () -> Unit) {
+        if (mutable.value.busy) return
+        dismiss()
+        mutable.value = mutable.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mutable.value = mutable.value.copy(error = "本地数据读写失败，请检查可用空间")
+            } finally {
+                mutable.value = mutable.value.copy(busy = false)
+            }
+        }
+    }
+
+    private suspend fun restoreRow(row: SavedTerm) {
+        val (table, saved) = withContext(Dispatchers.IO) {
+            row.read() to dao.list(row.owner)
+        }
+        owner = row.owner
+        cached = row
+        mutable.value = mutable.value.copy(table = table, week = table.currentWeek ?: 1,
+            term = Term(row.year, row.code), saved = saved, updated = row.updated)
+    }
+
+    fun switchTo(term: Term) {
+        val account = owner ?: return
+        local {
+            val row = withContext(Dispatchers.IO) {
+                val row = requireNotNull(dao.find(account, term.year, term.code))
+                row.read()
+                dao.activate(requireNotNull(dao.active()).copy(year = term.year, code = term.code))
+                row
+            }
+            restoreRow(row)
+        }
+    }
+
+    fun preferences() {
+        if (mutable.value.busy) return
+        dismiss()
+        show(SchoolDialog.Preferences)
+    }
+
+    fun autoRefresh() {
+        val old = mutable.value
+        val row = cached ?: return
+        val term = old.term ?: return
+        if (old.busy || old.dialog != null || session == null || task?.isActive == true) return
+        if (!shouldRefresh(row.updated, row.attempted, LocalDate.now(), System.currentTimeMillis())) return
+        query(term, old.table?.start, true)
     }
 
     fun selectWeek(week: Int) {
@@ -50,5 +138,190 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         if (!state.busy && week in 1..maxOf(30, state.table?.currentWeek ?: 1)) {
             mutable.value = state.copy(week = week)
         }
+    }
+
+    fun tick() {
+        val old = mutable.value
+        val table = old.table ?: return
+        if (old.term == null) return
+        val fresh = table.copy(now = LocalDateTime.now())
+        val follow = old.week == (table.currentWeek ?: 1)
+        mutable.value = old.copy(table = fresh, week = if (follow) fresh.currentWeek ?: 1 else old.week)
+    }
+
+    fun dismiss() {
+        task?.cancel()
+        pending = null
+        mutable.value = mutable.value.copy(dialog = null)
+    }
+
+    fun logout(clear: Boolean = false) {
+        local {
+            withContext(Dispatchers.IO) {
+                db.runInTransaction {
+                    dao.hide()
+                    if (clear) dao.clear()
+                }
+            }
+            session = null
+            owner = null
+            cached = null
+            mutable.value = ScheduleState()
+        }
+    }
+
+    private fun show(dialog: SchoolDialog) {
+        mutable.value = mutable.value.copy(dialog = dialog)
+    }
+
+    private fun runTask(hint: String, automatic: Boolean = false, action: suspend () -> Unit) {
+        dismiss()
+        if (!automatic) show(SchoolDialog.Progress(hint))
+        task = viewModelScope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                if (e is SchoolError && e.expired) {
+                    withContext(Dispatchers.IO) { runCatching { dao.expire() } }
+                    session = null
+                    mutable.value = mutable.value.copy(signedIn = false, options = null)
+                }
+                val message = when (e) {
+                    is SchoolError -> e.hint
+                    is SocketTimeoutException -> "请求超时，请稍后重试"
+                    is IOException -> "连接失败，请检查网络后重试"
+                    else -> "返回数据不完整或格式异常，未更新课表"
+                }
+                if (automatic) mutable.value = mutable.value.copy(error = message)
+                else show(SchoolDialog.Problem(message))
+            }
+        }
+    }
+
+    fun openSchool() {
+        val old = mutable.value
+        if (old.busy) return
+        if (old.options != null) {
+            dismiss()
+            return show(SchoolDialog.Settings)
+        }
+        runTask("正在获取微信二维码") {
+            val http = session ?: SchoolHttp().also { fresh ->
+                fresh.login { step ->
+                    val bitmap = step.qr?.let { bytes ->
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048)
+                            throw SchoolError("二维码图片异常，请重试")
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            ?: throw SchoolError("二维码图片异常，请重试")
+                    }
+                    show(SchoolDialog.Progress(step.hint, bitmap))
+                }
+                // A new sign-in must never inherit the previous account's preview.
+                if (old.term != null) {
+                    withContext(Dispatchers.IO) { dao.hide() }
+                    cached = null
+                    mutable.value = ScheduleState()
+                }
+                owner = null
+                session = fresh
+                mutable.value = mutable.value.copy(signedIn = true)
+            }
+            show(SchoolDialog.Progress("正在读取教务学期"))
+            val terms = schoolRequest { http.terms() }
+            mutable.value = mutable.value.copy(options = terms, dialog = SchoolDialog.Settings)
+        }
+    }
+
+    // Serialize requests on the same session even if a cancelled socket is still closing.
+    private suspend fun <T : Any> schoolRequest(block: suspend () -> T): T =
+        withTimeoutOrNull(50000) {
+            network.withLock { withContext(Dispatchers.IO) { block() } }
+        } ?: throw SchoolError("教务请求超时，请重试")
+
+    fun query(term: Term, start: LocalDate?, automatic: Boolean = false) {
+        val http = session ?: return
+        val old = mutable.value
+        if (old.busy || (term != old.term && old.options?.contains(term) != true) ||
+            (start != null && start.dayOfWeek != DayOfWeek.MONDAY)) return
+        val expected = owner
+        runTask("正在查询个人课表", automatic) {
+            if (automatic) {
+                val attempt = requireNotNull(cached).copy(attempted = System.currentTimeMillis())
+                cached = attempt
+                withContext(Dispatchers.IO) { dao.attempt(attempt.owner, attempt.year, attempt.code, attempt.attempted) }
+            }
+            val (fetched, options) = schoolRequest {
+                if (!http.authenticated()) expired()
+                val options = old.options ?: http.terms()
+                if (!options.contains(term)) throw SchoolError("教务系统未提供此学期，请重新选择")
+                http.fetch(term, start, expected) to options
+            }
+            mutable.value = mutable.value.copy(options = options)
+            val previous = withContext(Dispatchers.IO) {
+                dao.find(fetched.owner, term.year, term.code)?.read()
+            }
+            val table = fetched.table.copy(
+                start = if (term == old.term) start else start ?: previous?.start,
+                sectionTimes = previous?.sectionTimes ?: fetched.table.sectionTimes)
+            val result = PersonalSchedule(fetched.owner, term, table)
+            if (table.needsEmptyConfirmation(!previous?.courses.isNullOrEmpty() ||
+                    !old.table?.courses.isNullOrEmpty())) {
+                if (automatic) {
+                    mutable.value = mutable.value.copy(error = "教务返回空课表，已保留缓存。请手动刷新确认")
+                } else {
+                    pending = result
+                    show(SchoolDialog.ConfirmEmpty)
+                }
+            } else save(result)
+        }
+    }
+
+    fun confirmEmpty() { pending?.let { save(it) } }
+
+    private fun save(result: PersonalSchedule) {
+        val old = mutable.value
+        val ticket = session?.snapshot()
+        local {
+            val term = result.term
+            val (row, encrypted) = withContext(Dispatchers.IO) {
+                val encrypted = runCatching { ticket?.let { SessionVault.seal(result.owner, it) } }.getOrNull()
+                val row = SavedTerm(result.owner, term.year, term.code, result.table.encode(),
+                    LocalDate.now().toString(), 0)
+                db.runInTransaction {
+                    dao.put(row)
+                    dao.activate(Active(owner = row.owner, year = row.year, code = row.code, encrypted = encrypted))
+                }
+                row to encrypted
+            }
+            restoreRow(row)
+            val unchanged = old.term == term && old.table?.start == result.table.start
+            mutable.value = mutable.value.copy(
+                week = if (unchanged) old.week else mutable.value.week,
+                error = if (encrypted == null) "课表已保存，登录状态未保存" else null)
+        }
+    }
+
+    private fun updateTable(table: Timetable) {
+        val row = cached ?: return
+        local {
+            val saved = withContext(Dispatchers.IO) { row.copy(payload = table.encode()).also { dao.put(it) } }
+            cached = saved
+            mutable.value = mutable.value.copy(table = table, week = table.currentWeek ?: 1)
+        }
+    }
+
+    fun setTimes(times: List<SectionTime>) {
+        val table = mutable.value.table ?: return
+        updateTable(table.copy(sectionTimes = times))
+    }
+
+    fun setStart(start: LocalDate?) {
+        if (start != null && start.dayOfWeek != DayOfWeek.MONDAY) return
+        updateTable(mutable.value.table?.copy(start = start, now = LocalDateTime.now()) ?: return)
     }
 }

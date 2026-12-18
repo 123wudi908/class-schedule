@@ -1,0 +1,76 @@
+package com.local.coursetable.preview
+
+import androidx.room.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+@Entity(primaryKeys = ["owner", "year", "code"])
+internal data class SavedTerm(
+    val owner: String, val year: Int, val code: Int, val payload: String,
+    val updated: String, val attempted: Long
+) {
+    fun read(): Timetable {
+        val obj = JSONObject(payload)
+        val rows = obj.getJSONArray("rows")
+        val times = parseTimes(obj.getJSONArray("times"))
+        val courses = List(rows.length()) {
+            val r = rows.getJSONArray(it)
+            val weeks = r.getJSONArray(6)
+            Course(r.getString(0), r.getString(1), r.getString(2), r.getInt(3), r.getInt(4),
+                r.getInt(5), List(weeks.length(), weeks::getInt)).also { c ->
+                require(c.dayOfWeek in 1..7 && c.startSection in 1..c.endSection && c.endSection <= times.last().endSection)
+            }
+        }
+        val warnings = obj.getJSONArray("warnings")
+        return Timetable(obj.optString("start").takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
+            LocalDateTime.now(), times, courses, List(warnings.length(), warnings::getString))
+    }
+}
+
+internal fun Timetable.encode(): String {
+    val rows = JSONArray()
+    for (c in courses) rows.put(JSONArray().put(c.name).put(c.teacher).put(c.room)
+        .put(c.dayOfWeek).put(c.startSection).put(c.endSection).put(JSONArray(c.weeks)))
+    val times = JSONArray()
+    for (t in sectionTimes) times.put(JSONArray().put(t.startSection).put(t.endSection)
+        .put(t.start.toString()).put(t.end.toString()))
+    return JSONObject().put("start", start?.toString().orEmpty()).put("rows", rows)
+        .put("times", times).put("warnings", JSONArray(warnings)).toString()
+}
+
+internal fun shouldRefresh(updated: String, attempted: Long, today: LocalDate, now: Long) =
+    updated != today.toString() && (attempted <= 0 || now < attempted || now - attempted >= 300_000)
+
+@Entity
+internal data class Active(@PrimaryKey val id: Int = 1, val owner: String, val year: Int,
+    val code: Int, val encrypted: ByteArray?)
+
+@Dao
+internal interface PersonalDao {
+    @Query("SELECT * FROM Active WHERE id=1") fun active(): Active?
+    @Query("SELECT * FROM SavedTerm WHERE owner=:owner AND year=:year AND code=:code")
+    fun find(owner: String, year: Int, code: Int): SavedTerm?
+    @Query("SELECT year, code FROM SavedTerm WHERE owner=:owner ORDER BY year DESC, code DESC")
+    fun list(owner: String): List<Term>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(term: SavedTerm)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun activate(row: Active)
+    @Query("UPDATE SavedTerm SET attempted=:time WHERE owner=:owner AND year=:year AND code=:code")
+    fun attempt(owner: String, year: Int, code: Int, time: Long)
+    @Query("DELETE FROM Active") fun hide()
+    @Query("UPDATE Active SET encrypted=NULL") fun expire()
+    @Query("DELETE FROM SavedTerm") fun clear()
+}
+
+@Database(entities = [SavedTerm::class, Active::class], version = 1, exportSchema = false)
+internal abstract class PersonalStore : RoomDatabase() {
+    abstract fun dao(): PersonalDao
+    companion object {
+        @Volatile private var instance: PersonalStore? = null
+        fun get(app: android.app.Application): PersonalStore = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(app, PersonalStore::class.java, "personal-v1.db")
+                .build().also { instance = it }
+        }
+    }
+}

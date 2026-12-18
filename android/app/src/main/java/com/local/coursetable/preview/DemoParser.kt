@@ -73,7 +73,7 @@ private fun JSONObject.sections(warn: () -> Unit): List<IntRange> {
     return ranges
 }
 
-private const val defaultTimes = """[[1,2,"08:20","10:00"],[3,4,"10:20","12:00"],[5,6,"14:30","16:10"],[7,8,"16:20","18:00"],[9,10,"19:00","20:40"],[11,12,"21:00","22:40"]]"""
+internal const val defaultTimes = """[[1,2,"08:20","10:00"],[3,4,"10:20","12:00"],[5,6,"14:30","16:10"],[7,8,"16:20","18:00"],[9,10,"19:00","20:40"],[11,12,"21:00","22:40"]]"""
 
 internal fun parseTimes(times: JSONArray): List<SectionTime> {
     require(times.length() > 0) { "sectionTimes" }
@@ -125,7 +125,14 @@ fun parseDemo(source: JSONObject): Timetable {
     val blocks = parseTimes(if (!source.has("sectionTimes")) JSONArray(defaultTimes)
         else requireNotNull(source.optJSONArray("sectionTimes")) { "sectionTimes" })
     val raw = requireNotNull(source.optJSONObject("raw")) { "raw" }
-    require(!raw.has("error") && raw.opt("success") != false) { "raw" }
+    return parseSchedule(raw, start, now, blocks)
+}
+
+internal fun parseSchedule(
+    raw: JSONObject, start: LocalDate?, now: LocalDateTime,
+    blocks: List<SectionTime> = parseTimes(JSONArray(defaultTimes))
+): Timetable {
+    require(!raw.has("error") && raw.opt("success")?.toString() != "false") { "raw" }
     val rows = requireNotNull(raw.optJSONArray("kbList")) { "kbList" }
     val merged = linkedMapOf<MergeKey, MutableSet<Int>>()
     val warnings = mutableListOf<String>()

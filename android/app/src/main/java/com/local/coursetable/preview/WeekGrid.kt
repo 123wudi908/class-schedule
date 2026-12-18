@@ -8,6 +8,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,15 +56,23 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
             .maxOfOrNull { it.columnCount } ?: 1
     }
     val rail = 43.dp * scale.coerceAtMost(1.4f)
-    val line = Color(0xFFE6E3DA)
+    val line = hairline
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val unit = (maxWidth - rail) / lanes.sum().toFloat()
-        val heading = 48.dp * scale
-        val base = maxOf(86.dp * scale, (maxHeight - heading) / times.size.toFloat())
-        val heights = times.indices.map { row ->
+        val heading = 61.dp * scale
+        val minimums = times.indices.map { row ->
             val count = entries.filter { it.startRow == row }.maxOfOrNull { stacks.getValue(it) } ?: 1
-            maxOf(base, 67.dp * scale * count.toFloat())
+            if (count > 1) 76.dp * scale * count.toFloat() else 94.dp * scale
         }
+        // Reserve space for stacked lessons before sharing the rest across ordinary rows.
+        var remaining = maxHeight - heading
+        var rows = minimums.size
+        for (height in minimums.sortedDescending()) {
+            if (rows == 1 || height <= remaining / rows.toFloat()) break
+            remaining -= height
+            rows--
+        }
+        val heights = minimums.map { maxOf(it, remaining / rows.toFloat()) }
         val offsets = heights.runningFold(0.dp) { y, height -> y + height }
         Row(Modifier.height(heading), verticalAlignment = Alignment.CenterVertically) {
             Text("节次", Modifier.width(rail), textAlign = TextAlign.Center, color = muted, fontSize = 11.sp)
@@ -71,15 +85,15 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                     Modifier.width(dayWidth).fillMaxHeight()
                         .clickable(onClickLabel = "查看${label}课程") { day = index + 1 }
                         .padding(horizontal = 1.dp, vertical = 3.dp)
-                        .background(if (active) teal else Color.Transparent, RoundedCornerShape(9.dp)),
+                        .background(if (active) accent.copy(.12f) else Color.Transparent, RoundedCornerShape(13.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(if (dayWidth < 24.dp * scale) label.last().toString() else label,
-                        color = if (active) Color.White else muted,
+                        color = if (active) accent else muted,
                         fontSize = 11.sp, lineHeight = 17.sp, maxLines = 1)
-                    Text(date?.dayOfMonth?.toString() ?: "–", color = if (active) Color.White else teal,
-                        fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(date?.dayOfMonth?.toString() ?: "–", color = if (active) accent else ink,
+                        fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -92,8 +106,8 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text("${block.startSection}–${block.endSection}", color = teal,
-                                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("${block.startSection}–${block.endSection}", color = ink,
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Text("${block.start}\n${block.end}", color = muted,
                                 lineHeight = 14.sp, fontSize = 10.sp, textAlign = TextAlign.Center)
                         }
@@ -101,7 +115,7 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                 }
                 lanes.forEachIndexed { dayIndex, count ->
                     val width = unit * count.toFloat()
-                    val tint = if (table.date(week, dayIndex + 1) == today) Color(0xFFF0F5F0) else paper
+                    val tint = if (table.date(week, dayIndex + 1) == today) accent.copy(.035f) else paper
                     Box(Modifier.width(width).fillMaxHeight().background(tint)) {
                         Spacer(Modifier.width(0.5.dp).fillMaxHeight().background(line))
                         entries.filter { it.course.dayOfWeek == dayIndex + 1 }.forEach { entry ->
@@ -130,8 +144,8 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
     day?.let { selected ->
         val lessons = entries.filter { it.course.dayOfWeek == selected }.sortedBy { it.course.startSection }
         AlertDialog(
-            onDismissRequest = { day = null }, containerColor = paper,
-            title = { Text("${weekday(selected)}  ${table.date(week, selected) ?: ""}") },
+            onDismissRequest = { day = null }, containerColor = paper, shape = RoundedCornerShape(14.dp),
+            title = { Text("${weekday(selected)}  ${table.date(week, selected) ?: ""}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (lessons.isEmpty()) Text("当天暂无课程")
@@ -141,51 +155,58 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                             day = null
                             show(lesson)
                         }.padding(vertical = 9.dp)) {
-                            Text(course.name, color = teal, fontWeight = FontWeight.Bold)
+                            Text(course.name, fontWeight = FontWeight.SemiBold)
                             Text("${times[lesson.startRow].start}–${times[lesson.endRow].end}  " +
-                                "${course.room.ifBlank { "待定" }}  ${course.teacher.ifBlank { "待定" }}")
+                                "${course.room.ifBlank { "待定" }}  ${course.teacher.ifBlank { "待定" }}",
+                                color = muted, fontSize = 13.sp)
                             if (lesson.conflict) Text("节次冲突", color = danger)
-                            if (lesson.ongoing) Text("正在上课", color = teal)
+                            if (lesson.ongoing) Text("正在上课", fontSize = 13.sp)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { day = null }) { Text("关闭") } }
+            confirmButton = {
+                TextButton(onClick = { day = null },
+                    colors = ButtonDefaults.textButtonColors(contentColor = ink)) { Text("关闭") }
+            }
         )
     }
 }
 
 private val swatches = listOf(
-    Color(0xFFE4EAE7) to Color(0xFF25443C),
-    Color(0xFFE8E7EF) to Color(0xFF3A3853),
-    Color(0xFFF0E8E5) to Color(0xFF573029),
-    Color(0xFFEDEAE1) to Color(0xFF4C4530),
-    Color(0xFFE3EBEF) to Color(0xFF2B4450),
-    Color(0xFFF0E5EA) to Color(0xFF54313F)
+    Color(0xFFE1ECFF) to Color(0xFF224D97),
+    Color(0xFFFFEADD) to Color(0xFF924C24),
+    Color(0xFFEDE7FE) to Color(0xFF6042A3),
+    Color(0xFFFFE5EB) to Color(0xFF963D5D),
+    Color(0xFFDDF5ED) to Color(0xFF136852),
+    Color(0xFFDFF1FD) to Color(0xFF1A5E83),
+    Color(0xFFE3ECFF) to Color(0xFF395399),
+    Color(0xFFE4F2EF) to Color(0xFF206458)
 )
 
 @Composable
 private fun Lesson(entry: Entry, width: Dp, height: Dp, modifier: Modifier, onTap: () -> Unit) {
     val course = entry.course
-    val (bg, fg) = swatches[(course.name.hashCode() and Int.MAX_VALUE) % swatches.size]
-    val ink = if (entry.ongoing) Color.White else fg
+    val (light, deep) = swatches[(course.name.hashCode() and Int.MAX_VALUE) % swatches.size]
+    val (bg, fg) = if (LocalDark.current) lerp(paper, deep, .38f) to light else light to deep
+    val text = if (entry.ongoing) Color.White else fg
     val room = course.room.ifBlank { "待定" }
     val teacher = course.teacher.ifBlank { "待定" }
     val status = listOfNotNull(if (entry.ongoing) "进行中" else null, if (entry.conflict) "冲突" else null)
         .joinToString(" ")
-    val shape = RoundedCornerShape(7.dp)
+    val shape = RoundedCornerShape(10.dp)
     val scale = LocalDensity.current.fontScale
     val spacious = height >= 98.dp * scale || width >= 70.dp * scale
-    val narrow = width < 53.dp * scale
+    val narrow = width < 56.dp * scale
     val name = if (narrow && course.name.length == 4) {
         course.name.take(2) + "\n" + course.name.drop(2)
     } else course.name
     val shortCard = height < 80.dp * scale
-    val location = if (shortCard && narrow) room.substringAfterLast(' ') else room
+    val location = if (shortCard && narrow) room.substringAfterLast(' ') else room.replace(" ", "\n")
     Column(
         modifier.padding(horizontal = 1.dp, vertical = 2.dp).clip(shape)
-            .background(if (entry.ongoing) teal else bg)
-            .then(if (entry.conflict) Modifier.border(1.dp, danger, shape) else Modifier)
+            .background(if (entry.ongoing) Color(0xFF345EE8) else bg)
+            .then(if (entry.conflict) Modifier.border(1.5.dp, danger, shape) else Modifier)
             .clickable(onClickLabel = "查看课程详情", onClick = onTap)
             .semantics { contentDescription = "${course.name}，$room，$teacher，$status" }
             .padding(horizontal = 2.dp, vertical = 3.dp),
@@ -193,16 +214,17 @@ private fun Lesson(entry: Entry, width: Dp, height: Dp, modifier: Modifier, onTa
         verticalArrangement = Arrangement.Center
     ) {
         if (status.isNotEmpty()) {
-            Text(status, color = if (entry.ongoing) ink else danger,
+            Text(status, color = if (entry.ongoing) Color.White else danger,
                 fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
         }
-        Text(name, color = ink, fontWeight = FontWeight.Bold,
-            fontSize = if (width > 60.dp) 13.sp else 11.sp, lineHeight = 15.sp,
+        Text(name, color = text, fontWeight = FontWeight.SemiBold,
+            fontSize = if (width > 60.dp) 14.sp else 12.sp, lineHeight = 16.sp,
             textAlign = TextAlign.Center, maxLines = if (spacious) 4 else 2, overflow = TextOverflow.Ellipsis)
-        Text(location, color = ink, fontSize = 10.sp, lineHeight = 13.sp, textAlign = TextAlign.Center,
+        Spacer(Modifier.height(if (shortCard) 1.dp else 5.dp))
+        Text(location, color = text.copy(alpha = .88f), fontSize = if (shortCard) 10.sp else 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center,
             maxLines = if (shortCard) 1 else 2, overflow = TextOverflow.Ellipsis)
-        if (spacious || (status.isEmpty() && height > 80.dp * scale)) {
-            Text(teacher, color = ink, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
+        if (LocalTeachers.current && height >= (if (status.isEmpty()) 94.dp else 109.dp) * scale) {
+            Text(teacher, color = text.copy(alpha = .78f), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
     }
@@ -218,25 +240,39 @@ private fun weekText(weeks: List<Int>): String {
 }
 
 @Composable
+private fun Field(label: String, value: String) {
+    Row {
+        Text(label, Modifier.width(48.dp), color = muted, fontSize = 14.sp)
+        Text(value, Modifier.weight(1f), fontSize = 14.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, dismiss: () -> Unit) {
     val course = entry.course
     val date = table.date(week, course.dayOfWeek)
     val blocks = table.sectionTimes.subList(entry.startRow, entry.endRow + 1)
-    AlertDialog(
-        onDismissRequest = dismiss, containerColor = paper,
-        title = { Text(course.name, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (entry.ongoing) Text("正在上课", color = teal)
-                if (entry.conflict) Text("与其他课程节次冲突", color = danger)
-                Text("${date ?: "日期待定"}  ${weekday(course.dayOfWeek)}  ·  第 $week 周")
-                Text("节次    第 ${course.startSection}–${course.endSection} 节")
-                Text("作息    " + blocks.joinToString("、") { "${it.start}–${it.end}" })
-                Text("教室    ${course.room.ifBlank { "待定" }}")
-                Text("教师    ${course.teacher.ifBlank { "待定" }}")
-                Text("周次    ${weekText(course.weeks)}")
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = paper,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
+            .padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(course.name, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = dismiss) { Text("关闭") }
             }
-        },
-        confirmButton = { TextButton(onClick = dismiss) { Text("关闭") } }
-    )
+            if (entry.conflict) Text("与其他课程节次冲突", color = danger)
+            Column(Modifier.fillMaxWidth().background(accent.copy(.09f), RoundedCornerShape(18.dp)).padding(17.dp)) {
+                Text((if (entry.ongoing) "正在上课  ·  " else "") + "第 $week 周  ${weekday(course.dayOfWeek)}  " +
+                    (date?.shortDate() ?: ""), color = accent, fontSize = 13.sp)
+                Spacer(Modifier.height(5.dp))
+                Text(blocks.joinToString("、") { "${it.start} – ${it.end}" }, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Field("教室", course.room.ifBlank { "待定" })
+            Field("教师", course.teacher.ifBlank { "待定" })
+            HorizontalDivider(color = hairline)
+            Field("节次", "第 ${course.startSection}–${course.endSection} 节")
+            Field("周次", weekText(course.weeks))
+        }
+    }
 }

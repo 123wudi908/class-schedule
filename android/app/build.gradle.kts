@@ -14,11 +14,11 @@ android {
         applicationId = "com.local.coursetable.preview"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1024203
-        versionName = "2.0.0"
+        versionCode = 1024204
+        versionName = "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
