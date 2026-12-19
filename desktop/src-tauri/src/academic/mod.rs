@@ -2,9 +2,10 @@ mod cache;
 mod client;
 
 use crate::auth::{http_client, Auth, Session};
+use client::extras;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use timetable_preview::{Preview, Week};
+use timetable_preview::{Course, Edit, Exam, Meta, Preview, Week};
 use tokio::task::AbortHandle;
 
 pub const EXPIRED: &str = "登录失效，请重新扫码";
@@ -45,6 +46,8 @@ impl Personal {
             start: self.data.start(),
             count: self.data.count(),
             defaults: Preview::default_slots(),
+            meta: self.data.meta().clone(),
+            all: self.data.courses().to_vec(),
             view: self.data.view(week)?,
         })
     }
@@ -116,28 +119,28 @@ impl State {
             return Err("教务账号不一致，请退出后重新扫码".into());
         }
         let old = cache::existing(self.db()?, &p)?;
-        if let Some(existing) = &old {
-            p.data.set_slots(existing.data.slots().to_vec())?;
-        }
-        if p.data.start().is_none() {
-            p.data
-                .set_start(old.as_ref().and_then(|v| v.data.start()).as_deref())?;
-        }
+        p.data.merge(old.as_ref().map(|p| &p.data))?;
         // 重新扫码后只有教务响应验证了账号，才能重新展示该账号的旧课表。
         if self.current.is_none() && old.is_some() {
             self.current = Some(cache::select(self.db()?, &p.owner, p.term)?);
         }
-        let confirm = p.data.count() == 0
-            && (old.is_some_and(|v| v.data.count() > 0)
-                || self.current.as_ref().is_some_and(|v| v.data.count() > 0));
+        let confirm = p.data.school_count() == 0
+            && (old.is_some_and(|v| v.data.school_count() > 0)
+                || self
+                    .current
+                    .as_ref()
+                    .is_some_and(|v| v.data.school_count() > 0));
         self.pending = Some(p);
         Ok(Answer::Ready { confirm })
     }
     fn apply(&mut self, confirm: bool, week: Option<u32>) -> Result<Answer, String> {
         let mut p = self.pending.take().ok_or(CANCEL)?;
         if !confirm
-            && p.data.count() == 0
-            && self.current.as_ref().is_some_and(|v| v.data.count() > 0)
+            && p.data.school_count() == 0
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|v| v.data.school_count() > 0)
         {
             return Err("请先确认空课表".into());
         }
@@ -178,6 +181,27 @@ impl State {
                 self.current = Some(p);
                 return Ok(result);
             }
+            Action::Edit {
+                term,
+                id,
+                item,
+                week,
+            } => {
+                let mut p = self.current()?.clone();
+                if term != p.term {
+                    return Err("学期已切换".into());
+                }
+                p.data.edit(id, item)?;
+                cache::setting(self.db()?, &p, false)?;
+                self.current = Some(p);
+                return self.display(Some(week));
+            }
+            Action::DefaultTimes => {
+                let mut p = self.current()?.clone();
+                p.data.restore_official()?;
+                cache::setting(self.db()?, &p, false)?;
+                self.current = Some(p);
+            }
             Action::Date { start } => {
                 let mut p = self.current()?.clone();
                 p.data.set_start(start.as_deref())?;
@@ -209,7 +233,7 @@ impl State {
             match self.current.clone() {
                 Some(p) if cache::claim(self.db()?, &p)? => Action::Fetch {
                     term: p.term,
-                    start: p.data.start(),
+                    start: None,
                 },
                 _ => Action::Resume,
             }
@@ -224,16 +248,42 @@ impl State {
                 return Err("所选学期不可用，请重新选择".into());
             }
         }
+        let extra = if matches!(action, Action::Exams | Action::Adjustment { .. }) {
+            let p = self.current()?;
+            let id = if let Action::Adjustment { id } = &action {
+                Some(p.data.class_id(*id).ok_or("请先刷新课表")?)
+            } else {
+                None
+            };
+            Some((p.owner.clone(), p.term, id))
+        } else {
+            None
+        };
         let task = tauri::async_runtime::spawn(async move {
-            tokio::time::timeout(Duration::from_secs(50), async {
+            tokio::time::timeout(Duration::from_secs(68), async {
                 match action {
+                    Action::Exams | Action::Adjustment { .. } => {
+                        let (owner, term, id) = extra.ok_or(CANCEL)?;
+                        if !client::terms(&http).await?.supports(term) {
+                            return Err("当前学期不可用".into());
+                        }
+                        if client::fetch(&http, term).await?.0 != owner {
+                            return Err("教务账号不一致".into());
+                        }
+                        if let Some(id) = id {
+                            Ok(Loaded::Records(extras::adjustment(&http, id).await?))
+                        } else {
+                            Ok(Loaded::Exams(extras::exams(&http, term).await?))
+                        }
+                    }
                     Action::Resume => {
                         client::enter(&http).await?;
                         Ok(Loaded::Checked)
                     }
                     Action::Terms => Ok(Loaded::Terms(client::terms(&http).await?)),
                     Action::Fetch { term, start } => {
-                        if cold && !client::terms(&http).await?.supports(term) {
+                        let latest = client::terms(&http).await?;
+                        if !latest.supports(term) {
                             return Err("所选学期不可用，请重新选择".into());
                         }
                         let (owner, mut data) = match client::fetch(&http, term).await {
@@ -250,11 +300,39 @@ impl State {
                             other => other?,
                         };
                         data.set_start(start.as_deref())?;
+                        if tokio::time::timeout(
+                            Duration::from_secs(16),
+                            extras::enrich(&http, term, &mut data),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            data.meta_mut().note = "校历或作息同步超时".into();
+                        }
+                        if let Some(t) = latest
+                            .marked
+                            .filter(|t| (t.year, t.term) > (term.year, term.term))
+                        {
+                            let hint = format!(
+                                "教务已切换至 {}–{} 第{}学期，可点「查询其他学期」切换",
+                                t.year,
+                                t.year + 1,
+                                if t.term == 3 { 1 } else { 2 }
+                            );
+                            let note = data.meta().note.clone();
+                            data.meta_mut().note = if note.is_empty() {
+                                hint
+                            } else {
+                                format!("{hint} · {note}")
+                            };
+                        }
                         Ok(Loaded::Fetched(Personal {
                             owner,
                             term,
                             data,
-                            updated: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                            updated: timetable_preview::school_now()
+                                .format("%Y-%m-%d %H:%M:%S")
+                                .to_string(),
                         }))
                     }
                     _ => Err(CANCEL.into()),
@@ -276,6 +354,20 @@ impl State {
         }
         self.active = None;
         match result? {
+            Loaded::Records(lines) => Ok(Answer::Records { lines }),
+            Loaded::Exams(items) => {
+                let mut p = self.current()?.clone();
+                if items.is_empty() && !p.data.meta().exams.is_empty() {
+                    return Err("考试返回空列表，已保留原记录".into());
+                }
+                p.data.meta_mut().exams = items;
+                p.data.meta_mut().checked = timetable_preview::school_now()
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string();
+                cache::setting(self.db()?, &p, false)?;
+                self.current = Some(p);
+                self.display(None)
+            }
             Loaded::Checked => Ok(Answer::Checked),
             Loaded::Terms(options) => {
                 self.options = Some(options.clone());
@@ -287,6 +379,8 @@ impl State {
 }
 
 enum Loaded {
+    Exams(Vec<Exam>),
+    Records(Vec<String>),
     Checked,
     Terms(Options),
     Fetched(Personal),
@@ -294,6 +388,17 @@ enum Loaded {
 #[derive(Deserialize)]
 #[serde(tag = "kind")]
 pub enum Action {
+    Exams,
+    Adjustment {
+        id: i64,
+    },
+    DefaultTimes,
+    Edit {
+        term: Term,
+        id: i64,
+        item: Option<Edit>,
+        week: u32,
+    },
     Resume,
     Restore,
     Select {
@@ -325,6 +430,9 @@ pub enum Action {
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 pub enum Answer {
+    Records {
+        lines: Vec<String>,
+    },
     Checked,
     Empty,
     Terms {
@@ -341,6 +449,8 @@ pub enum Answer {
         start: Option<String>,
         count: usize,
         defaults: Vec<timetable_preview::Slot>,
+        meta: Meta,
+        all: Vec<Course>,
         view: Week,
     },
 }
@@ -351,7 +461,11 @@ pub async fn academic(
     action: Action,
 ) -> Result<Answer, String> {
     match action {
-        Action::Resume | Action::Terms | Action::Fetch { .. } => {
+        Action::Exams
+        | Action::Adjustment { .. }
+        | Action::Resume
+        | Action::Terms
+        | Action::Fetch { .. } => {
             let task = state.with_study(generation, |s, session| s.launch(session, action))?;
             let id = task.inner().id();
             let result = task.await.unwrap_or_else(|_| Err(CANCEL.into()));
@@ -359,6 +473,8 @@ pub async fn academic(
         }
         Action::Restore
         | Action::View { .. }
+        | Action::Edit { .. }
+        | Action::DefaultTimes
         | Action::Date { .. }
         | Action::Slots { .. }
         | Action::Select { .. }

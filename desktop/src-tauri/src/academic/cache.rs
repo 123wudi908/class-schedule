@@ -59,7 +59,7 @@ fn read(conn: &Connection, owner: &str, t: Term) -> Result<Option<Personal>, Str
         .map_err(db)?;
     row.map(|(start, updated, payload, slots)| {
         let mut data = Preview::decode(&payload, start.as_deref())?;
-        if let Some(raw) = slots {
+        if let Some(raw) = slots.filter(|_| data.meta().custom.is_none()) {
             data.set_slots(serde_json::from_str(&raw).map_err(|_| "作息格式异常")?)?;
         }
         Ok(Personal {
@@ -128,14 +128,17 @@ pub(super) fn save(conn: &mut Connection, p: &Personal, confirm: bool) -> Result
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db)?;
-    if !confirm && p.data.count() == 0 && existing(&tx, p)?.is_some_and(|v| v.data.count() > 0) {
+    if !confirm
+        && p.data.school_count() == 0
+        && existing(&tx, p)?.is_some_and(|v| v.data.school_count() > 0)
+    {
         return Err("请先确认空课表".into());
     }
     hide(&tx)?;
     tx.execute(
         "INSERT INTO timetable(owner,year,term,start,updated,payload,selected)
         VALUES(?,?,?,?,?,?,1) ON CONFLICT(owner,year,term) DO UPDATE SET
-        start=excluded.start,updated=excluded.updated,payload=excluded.payload,selected=1",
+        start=excluded.start,updated=excluded.updated,payload=excluded.payload,slots=NULL,selected=1",
         params![
             p.owner,
             p.term.year,
@@ -148,21 +151,9 @@ pub(super) fn save(conn: &mut Connection, p: &Personal, confirm: bool) -> Result
     .map_err(db)?;
     tx.commit().map_err(db)
 }
-pub(super) fn setting(conn: &Connection, p: &Personal, hours: bool) -> Result<(), String> {
-    let (sql, value) = if hours {
-        (
-            "UPDATE timetable SET slots=? WHERE owner=? AND year=? AND term=? AND selected=1",
-            Some(serde_json::to_string(p.data.slots()).map_err(|_| "作息保存失败")?),
-        )
-    } else {
-        (
-            "UPDATE timetable SET start=? WHERE owner=? AND year=? AND term=? AND selected=1",
-            p.data.start(),
-        )
-    };
-    let n = conn
-        .execute(sql, params![value, p.owner, p.term.year, p.term.term])
-        .map_err(db)?;
+pub(super) fn setting(conn: &Connection, p: &Personal, _hours: bool) -> Result<(), String> {
+    let n=conn.execute("UPDATE timetable SET payload=?,start=?,slots=NULL WHERE owner=? AND year=? AND term=? AND selected=1",
+        params![p.data.encode()?,p.data.start(),p.owner,p.term.year,p.term.term]).map_err(db)?;
     if n != 1 {
         return Err("本地学期已切换，请重新打开".into());
     }
@@ -197,7 +188,7 @@ pub(super) fn clear(conn: &mut Connection, p: &Personal) -> Result<Option<Person
 
 // 自动刷新单独限频，失败不改变 updated。条件更新避免短时间重开重复拉取。
 pub(super) fn claim(conn: &Connection, p: &Personal) -> Result<bool, String> {
-    let now = chrono::Local::now();
+    let now = chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(28800).unwrap());
     if p.updated.starts_with(&now.date_naive().to_string()) {
         return Ok(false);
     }

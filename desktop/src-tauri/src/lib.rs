@@ -1,3 +1,5 @@
+mod school;
+pub use school::*;
 mod parse;
 mod store;
 #[cfg(test)]
@@ -15,6 +17,8 @@ const STAMP: &str = "%Y-%m-%dT%H:%M";
 #[serde(rename_all = "camelCase")]
 pub struct Course {
     id: i64,
+    #[serde(default)]
+    pub info: Info,
     name: String,
     teacher: String,
     room: String,
@@ -63,6 +67,7 @@ pub struct Week {
 
 #[derive(Clone)]
 struct Schedule {
+    meta: Meta,
     start: Option<NaiveDate>,
     now: NaiveDateTime,
     slots: Vec<Slot>,
@@ -81,29 +86,18 @@ impl Preview {
         &self.0.slots
     }
     pub fn set_slots(&mut self, slots: Vec<Slot>) -> Result<(), String> {
-        let defaults = store::default_slots();
-        if slots.len() != defaults.len()
-            || slots
-                .iter()
-                .zip(defaults)
-                .any(|(a, b)| (a.0, a.1) != (b.0, b.1))
-        {
-            return Err("请保留原有六个节次组".into());
-        }
-        validate_slots(&slots)?;
-        for c in &mut self.0.courses {
-            c.start_time = slots[slot_index(&slots, c.start_section)?].2.clone();
-            c.end_time = slots[slot_index(&slots, c.end_section)?].3.clone();
-        }
-        self.0.slots = slots;
+        validate_school_slots(&slots)?;
+        self.0.meta.custom = Some(slots);
+        self.retime()?;
         Ok(())
     }
     pub fn parse(raw: &serde_json::Value) -> Result<Self, String> {
         let slots = store::default_slots();
         let (courses, warnings) = parse::parse(raw, &slots)?;
         Ok(Self(Schedule {
+            meta: Meta::default(),
             start: None,
-            now: chrono::Local::now().naive_local(),
+            now: school_now(),
             slots,
             courses,
             warnings,
@@ -112,12 +106,25 @@ impl Preview {
 
     // 只序列化已规范化的课程，不保存原始响应、系统时间或身份信息。
     pub fn encode(&self) -> Result<String, String> {
-        serde_json::to_string(&(&self.0.courses, &self.0.warnings))
+        serde_json::to_string(&(&self.0.courses, &self.0.warnings, &self.0.meta))
             .map_err(|_| "课程保存失败".into())
     }
     pub fn decode(payload: &str, start: Option<&str>) -> Result<Self, String> {
-        let (mut courses, warnings): (Vec<Course>, Vec<String>) =
-            serde_json::from_str(payload).map_err(|_| "本地课表格式异常")?;
+        let (mut courses, warnings, meta): (Vec<Course>, Vec<String>, Meta) =
+            serde_json::from_str(payload)
+                .or_else(|_| {
+                    serde_json::from_str::<(Vec<Course>, Vec<String>)>(payload).map(|(c, w)| {
+                        (
+                            c,
+                            w,
+                            Meta {
+                                manual: start.is_some(),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                })
+                .map_err(|_| "本地课表格式异常")?;
         let slots = store::default_slots();
         for (i, c) in courses.iter_mut().enumerate() {
             if c.id != i as i64 + 1
@@ -133,13 +140,16 @@ impl Preview {
             c.end_time = slots[slot_index(&slots, c.end_section)?].3.clone();
         }
         let mut data = Self(Schedule {
+            meta: Meta::default(),
             start: None,
-            now: chrono::Local::now().naive_local(),
+            now: school_now(),
             slots,
             courses,
             warnings,
         });
-        data.set_start(start)?;
+        data.0.start = start_date(start)?;
+        data.0.meta = meta;
+        data.retime()?;
         Ok(data)
     }
     pub fn count(&self) -> usize {
@@ -153,12 +163,14 @@ impl Preview {
         if d.is_some_and(|date| !(1900..=2200).contains(&date.year())) {
             return Err("请检查开学年份".into());
         }
-        self.0.start = d;
+        self.0.meta.manual = d.is_some();
+        self.0.start = d.or_else(|| self.0.meta.monday(1));
         Ok(())
     }
     pub fn view(&mut self, week: Option<u32>) -> Result<Week, String> {
-        self.0.now = chrono::Local::now().naive_local();
-        let current = current_week(self.0.start, self.0.now.date());
+        self.0.now = school_now();
+        let current = self.0.active_week();
+        let week = week.filter(|w| *w <= self.0.meta.last());
         self.0
             .view(week.or(current.filter(|w| *w <= 30)).or(Some(1)))
     }
@@ -226,7 +238,9 @@ impl Schedule {
         for course in &self.courses {
             let start_time = time(&course.start_time)?;
             for &week in &course.weeks {
-                let at = day_at(start, week, course.day_of_week).and_time(start_time);
+                let at = self
+                    .day(start, week, course.day_of_week)
+                    .and_time(start_time);
                 if at > self.now && earliest.is_none_or(|t| at < t) {
                     earliest = Some(at);
                     candidate = Some(Next {
@@ -242,13 +256,13 @@ impl Schedule {
     }
 
     fn view(&self, requested: Option<u32>) -> Result<Week, String> {
-        let current = current_week(self.start, self.now.date());
+        let current = self.active_week();
         let week = requested.or(current).unwrap_or(1);
         if !(1..=30).contains(&week) {
             return Err("请浏览第 1 至 30 周".into());
         }
         let dates = (1..=7)
-            .map(|day| self.start.map(|s| day_at(s, week, day).to_string()))
+            .map(|day| self.start.map(|s| self.day(s, week, day).to_string()))
             .collect();
         let mut cards = Vec::new();
         for c in &self.courses {
@@ -259,7 +273,12 @@ impl Schedule {
             let end_row = slot_index(&self.slots, c.end_section)?;
             let mut ongoing = false;
             if current == Some(week) && self.now.weekday().number_from_monday() == c.day_of_week {
-                for slot in &self.slots[start_row..=end_row] {
+                for slot in self
+                    .meta
+                    .course_slots(c, &self.slots)
+                    .iter()
+                    .filter(|t| t.1 >= c.start_section && t.0 <= c.end_section)
+                {
                     ongoing |= (time(&slot.2)?..time(&slot.3)?).contains(&self.now.time());
                 }
             }

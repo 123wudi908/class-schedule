@@ -71,9 +71,12 @@ export function settings(study:ReturnType<typeof academic>){
     if(p){
       const {term}=p
       get('hours-term').textContent=term.year+'–'+(term.year+1)+' 学年 · 第 '+(term.term===3?1:2)+' 学期'
-      fill(p.view.sectionTimes)
+      const official=p.meta?.official[p.all?.[0]?.info.campus]
+      let times=p.meta?.custom??official??p.view.sectionTimes
+      fill(times)
       defaults.onclick=()=>{
-        fill(p.defaults)
+        times=official??p.defaults
+        fill(times)
         note('已填入默认时间，保存后生效')
         save.disabled=false
       }
@@ -82,7 +85,7 @@ export function settings(study:ReturnType<typeof academic>){
         e.preventDefault()
         if(saving || save.disabled)return
         const inputs=Array.from(hours.querySelectorAll('input'))
-        const slots:Slots=p.view.sectionTimes.map(([a,b],i)=>[a,b,inputs[2*i].value,inputs[2*i+1].value])
+        const slots:Slots=times.map(([a,b],i)=>[a,b,inputs[2*i].value,inputs[2*i+1].value])
         for(const [i,[a,b,start,end]] of slots.entries()){
           const overlap=i>0 && start<slots[i-1][3]
           if(start>=end || overlap){

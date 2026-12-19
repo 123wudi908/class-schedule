@@ -201,3 +201,28 @@ output b,#when,#detail h2{overflow-wrap:anywhere}
   .hours-row{margin:3px 0}
   #theme,#hours input{padding-block:3px}
 }
+/* 课表工具与今日小窗 */
+#tools,.primary,#expand{background:var(--ink);color:var(--bg)}
+#tools:hover,.primary:hover,#expand:hover{opacity:.82}
+#panel{width:min(536px,94vw);max-height:90vh;padding:20px 24px}
+#panel h2{margin:0;font-size:20px}
+#content{margin-top:15px}
+.tool-grid,.edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tool-grid button,#agenda button,.existing{background:var(--soft);padding:15px;text-align:left;font-weight:600;border-radius:12px;overflow-wrap:anywhere;white-space:normal}
+.tool-grid button:hover,#agenda button:hover,.existing:hover{background:var(--hover)}
+:is(.tool-grid,#agenda) small{display:block;font-weight:400;color:var(--muted);margin-top:5px}
+.record{padding:13px 0;border-bottom:1px solid var(--line);line-height:1.7;white-space:pre-line;overflow-wrap:anywhere}
+.record div,#feedback,#update-note,#settings small,#sources,#panel small{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#panel small{margin:0 8px}
+#panel .primary{padding:9px 14px}
+.edit-grid label{display:grid;gap:6px;font-size:13px}
+.edit-grid :is(select,input),#options select{padding:8px;min-width:0;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:7px}
+.existing,#agenda button{width:100%;margin-top:8px}
+#options{padding:10px 0;border-block:1px solid var(--line);margin:8px 0}
+#options input{width:17px;height:17px}
+#settings{overflow-y:auto}
+#preferences.available:after{content:'•';color:#3679ff}
+body.mini>:is(header,#study,#error,main,footer){display:none!important}
+#compact{padding:14px}
+.mini-status{border-radius:12px;padding:16px;line-height:1.65;font-weight:600;margin-top:10px;background:var(--ink);color:var(--bg);overflow-wrap:anywhere}
+@media(max-width:850px){#identity,#range{display:none}header{gap:4px}#account{gap:2px;padding-left:4px}}

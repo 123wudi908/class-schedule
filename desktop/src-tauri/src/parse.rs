@@ -152,6 +152,18 @@ pub(super) fn parse(raw: &Value, slots: &[Slot]) -> Result<(Vec<Course>, Vec<Str
             .filter(|n| *n > 0)
             .ok_or("xqj 星期无效")?;
         let ws = weeks(row)?;
+        let adjusted = numeric(row, "jxbsftkbj")? == "1";
+        let info = Info {
+            campus: numeric(row, "xqh_id")?,
+            campus_name: field(row, "xqmc")?.into(),
+            adjusted,
+            class_id: if adjusted {
+                numeric(row, "jxb_id")?
+            } else {
+                String::new()
+            },
+            personal: false,
+        };
         for (a, b) in sections(row, &mut warnings, i + 1)? {
             let key = (
                 name,
@@ -162,6 +174,7 @@ pub(super) fn parse(raw: &Value, slots: &[Slot]) -> Result<(Vec<Course>, Vec<Str
                 b,
                 field(row, "jxbmc")?,
                 numeric(row, "kch")?,
+                info.clone(),
             );
             if let Some(j) = keys.iter().position(|k| k == &key) {
                 let all = &mut courses[j].weeks;
@@ -173,6 +186,7 @@ pub(super) fn parse(raw: &Value, slots: &[Slot]) -> Result<(Vec<Course>, Vec<Str
                 let start = &slots[slot_index(slots, a)?];
                 keys.push(key);
                 courses.push(Course {
+                    info: info.clone(),
                     id: keys.len() as i64,
                     name: name.into(),
                     teacher: teacher.into(),

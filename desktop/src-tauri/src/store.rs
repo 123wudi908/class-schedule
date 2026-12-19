@@ -105,6 +105,7 @@ fn read(tx: &Connection) -> Result<Schedule, String> {
             return Err("课程缺少关联周次".into());
         }
         courses.push(Course {
+            info: Info::default(),
             id,
             name: r.get(1).map_err(db)?,
             teacher: r.get(2).map_err(db)?,
@@ -118,6 +119,7 @@ fn read(tx: &Connection) -> Result<Schedule, String> {
         });
     }
     Ok(Schedule {
+        meta: Meta::default(),
         start,
         now,
         slots,

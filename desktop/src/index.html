@@ -22,6 +22,7 @@
       <span id="identity" role="status"></span>
       <button id="hide" hidden title="隐藏本机缓存，重新登录并查询后可查看">隐藏课表</button>
       <button id="login">微信登录</button>
+      <button id="tools" hidden>工具</button>
       <button id="preferences" aria-label="设置" title="设置（Ctrl + ,）" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button>
     </div>
   </header>
@@ -51,8 +52,10 @@
     </div>
     <p id="theme-error" role="alert" hidden>无法保存外观偏好，本次切换仅在当前窗口生效。</p>
     <div class="pref-row"><label for="show-teachers">卡片显示教师</label><input type="checkbox" id="show-teachers" checked></div>
+    <section id="options"></section>
     <p id="no-hours">加载课表后，可以单独设置该学期的作息时间。</p>
     <section id="term-settings" hidden>
+      <div class="pref-row"><span id="sources"></span><button id="official">恢复教务数据</button></div>
       <form id="hours-form">
         <div class="pref-row"><h3>作息时间</h3><span id="hours-term"></span></div>
         <div class="hours-row labels"><span>节次</span><span>上课</span><span>下课</span></div>
@@ -62,6 +65,7 @@
       </form>
       <div class="pref-row data-row"><span>本学期数据</span><button id="reset">清除本地课表</button></div>
     </section>
+    <div class="pref-row"><span>Windows 2.5.0</span><button id="update">检查更新</button></div><p id="update-note"></p>
     <p class="key-help">← / → 切周　 Home 回本周　 Esc 关闭弹窗</p>
   </dialog>
   <dialog id="auth" aria-labelledby="auth-title" aria-describedby="auth-state">
@@ -83,7 +87,7 @@
       </div>
       <label for="monday">第一周周一</label>
       <input type="date" id="monday" min="1900-01-01" max="2200-12-31">
-      <p>日期可暂不填写。设置后才能定位本周、进行中课程和下一节课。</p>
+      <p>留空自动获取教务校历。已保存的手动设置优先。</p>
       <div class="term-actions"><button id="dismiss" type="button">取消</button><button id="submit-term">确认查询</button></div>
     </form>
   </dialog>
@@ -98,6 +102,8 @@
     <h2 id="name"></h2>
     <dl></dl>
   </dialog>
+  <dialog id="panel"><div class="pref-row"><h2></h2><button id="dismiss-panel">关闭</button></div><div id="content"></div><p role="status" id="feedback"></p></dialog>
+  <section id="compact" hidden><div class="pref-row"><b id="mini-day"></b><button id="expand">返回整周 ↗</button></div><div id="agenda"></div></section>
   <dialog id="confirm">
     <h2>清除本学期的本地课表？</h2>
     <p id="clear-target"></p>

@@ -1,3 +1,4 @@
+import {tools,focusLine} from './tools.js'
 import {type Week, type Card} from './bridge.js'
 import {academic} from './academic.js'
 import {settings} from './settings.js'
@@ -43,23 +44,40 @@ function show(card: Card, date: string) {
       ['节次', '第 ' + c.startSection + '–' + c.endSection + ' 节　' + c.startTime + '–' + c.endTime],
       ['教室', c.room], ['教师', c.teacher], ['周次', c.weeks.join('、') + ' 周']
     ]) list.append(el('dt',key), el('dd', value || '待定'))
+    if(c.info?.campusName)list.append(el('dt','校区'),el('dd',c.info.campusName))
+    if(c.info?.personal)list.append(el('dt','来源'),el('dd','自定义课程'))
+    if(c.info?.adjusted){
+      const b=el('button','查看调课详情')
+      b.onclick=()=>{modal.close();features.adjustment(c)}
+      list.append(el('dt','调课'),b)
+    }
     modal.showModal()
   } catch (error) { if (request === token) report(String(error)) }
 }
 
 function render(w: Week) {
   selected = w.week
+  const p=study.current()!
+  const last=p.meta?.mondays.length||30
+  if(picker.length!==last)picker.replaceChildren(...Array.from({length:last},(_,i)=>new Option('第 '+(i+1)+' 周',String(i+1))))
   picker.value = String(selected)
   get<HTMLButtonElement>('#prev').disabled = selected === 1
-  get<HTMLButtonElement>('#next').disabled = selected === 30
+  get<HTMLButtonElement>('#next').disabled = selected === last
   get('#range').textContent = w.dates[0] ? w.dates[0].replaceAll('-','.') + ' — ' + w.dates[6]?.replaceAll('-','.') : '开学日期未设置'
   const undated=!w.dates[0]
-  get('#clock').textContent = w.now.replace('T',' ') + (undated?'':w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 未开学')
-  get<HTMLButtonElement>('#today').disabled = undated || !!(w.currentWeek && w.currentWeek>30)
+  get('#clock').textContent = w.now.replace('T',' ') + (undated?'':w.currentWeek ? ' · 第 ' + w.currentWeek + ' 周' : ' · 非教学周')
+  get<HTMLButtonElement>('#today').disabled = !w.currentWeek
   get('#up').textContent = undated?'请设置开学日期':w.next?.name ?? '暂无后续课程'
   get('#when').textContent = w.next ? w.next.at.slice(5).replace('T',' ') + '　' + w.next.room : ''
   get('#empty').hidden = !!w.courses.length
-  report(w.warnings.join(' · '))
+  if(p.meta){
+    const line=focusLine(p)
+    get('output strong').textContent=line.label
+    get('#up').textContent=line.name
+    get('#when').textContent=line.detail
+    features.tick(p,line)
+  }
+  report([...w.warnings,p.meta?.note].filter(Boolean).join(' · '))
   updateGrid(w)
 }
 
@@ -86,6 +104,7 @@ function buildGrid(w: Week) {
   })
   w.sectionTimes.forEach(([a,b,start,end], row) => {
     const slot = el('div','','slot')
+    if(features.mixed()){start='分校区';end=''}
     slot.append(el('b',a + '–' + b), el('time',start), el('time',end))
     fragment.append(slot)
     cells[row] = days.map(() => {
@@ -101,7 +120,7 @@ function buildGrid(w: Week) {
 
 function updateGrid(w: Week) {
   visible = w
-  const signature = JSON.stringify(w.sectionTimes)
+  const signature = JSON.stringify([features.mixed(),w.sectionTimes])
   if (slots !== signature) {
     buildGrid(w)
     slots = signature
@@ -161,10 +180,12 @@ const study = academic(p=>{
   ++request
   for(const id of ['nav','footer','#demo'])get(id).hidden=!p
   get('#demo').classList.add('personal')
+  get('#tools').hidden=!p
   if(p){
     get('#empty').textContent=p.count?'本周暂无课程':'该学期暂无课程'
     render(p.view)
   }else{
+    features.reset()
     preferences.close()
     modal.close()
     confirmReset.close()
@@ -182,6 +203,7 @@ const study = academic(p=>{
 },()=>selected)
 
 const preferences = settings(study)
+const features=tools(study,show)
 const load = study.browse
 for (let n=1; n<=30; n++) picker.add(new Option('第 ' + n + ' 周',String(n)))
 picker.onchange = () => load(Number(picker.value))

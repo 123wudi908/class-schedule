@@ -58,7 +58,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   function tick(){
     if(!current)return
     clearTimeout(clock)
-    if(!busy && !document.hidden) void browse(selected() === current.view.currentWeek ? null : selected())
+    if(!busy) void browse(selected() === current.view.currentWeek ? null : selected())
     else clock=window.setTimeout(tick,60000)
   }
   async function browse(week:number|null) {
@@ -127,13 +127,18 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
       if(id!==serial)return
       pending()
       if(r.kind==='Checked'||r.kind==='Terms'||r.kind==='Ready')verified()
-      if(r.kind==='Ready' && kind==='Resume' && r.confirm){
+      if(r.kind==='Ready' && (kind==='Resume'||'silent' in args) && r.confirm){
         await cancel()
         if(generation)message.textContent='返回空课表，已保留缓存。可手动刷新确认'
         return
       }
       if(r.kind==='Empty')reset()
-      if(r.kind==='Terms')populate(r.options)
+      if(r.kind==='Terms'){
+        if(!current && r.options.marked && kind==='Terms' && 'automatic' in args) {
+          keepWeek=null
+          await run('Fetch',{term:r.options.marked,start:null})
+        } else populate(r.options)
+      }
       if(r.kind==='Ready'){
         if(r.confirm){
           if(!current)await browse(null)
@@ -144,7 +149,10 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
       if(r.kind==='View'){
         ++navigation
         publish(r)
-        if(kind==='Apply')message.textContent='更新成功'
+        if(kind==='Apply'){
+          message.textContent='更新成功'
+          if(r.meta?.changes.length)window.dispatchEvent(new CustomEvent('changed',{detail:r.meta.changes}))
+        }
       }
     }catch(e){
       if(id!==serial)return
@@ -170,7 +178,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   refresh.onclick=()=>{
     if(!current)return
     keepWeek=selected()
-    void run('Fetch',{term:current.term,start:current.start})
+    void run('Fetch',{term:current.term,start:null})
   }
   date.onclick=()=>edit(true)
   get('dismiss').onclick=()=>dialog.close()
@@ -182,7 +190,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     keepWeek=null
     const start=monday.value||null
     if(dateOnly)void run('Date',{start})
-    else void run('Fetch',{term:chosen(),start})
+    else void run('Fetch',{term:chosen(),start:current?.start===start && same(current.term,chosen()) ? null : start})
   }
   get('cancel-query').onclick=cancel
   get('keep').onclick=()=>{empty.close();void cancel()}
@@ -211,6 +219,7 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
   window.addEventListener('session',e=>{
     generation=(e as CustomEvent<number|null>).detail??0
     reset()
+    if(generation)void run("Terms",{automatic:true})
   })
   window.addEventListener('expired',()=>{
     generation=0
@@ -229,7 +238,30 @@ export function academic(show:(p:Personal|null)=>void, selected:()=>number) {
     if(current)publish(current)
     else reset()
     keepWeek=current?selected():null
-    await run('Resume')
+    if(localStorage.daily!=='off')await run('Resume')
+    else verified()
   }
-  return {browse,restore,clear:()=>run('Clear'),current:()=>current,saveHours}
+  async function extra(kind:string,args:Record<string,unknown>={}){
+    if(busy||!current)throw Error('请等待课表加载完成')
+    const id=++serial,w=selected()
+    pending('正在处理…')
+    try {
+      const r=await call(kind,args)
+      if(id!==serial)throw Error('当前账号已切换')
+      if(r.kind==='View'){++navigation;publish(r);if(w!==r.view.week)await browse(w)}
+      return r
+    }catch(e){if(id===serial)fail(e);throw e}
+    finally{if(id===serial&&busy)pending()}
+  }
+  let attempted=0
+  setInterval(()=>{
+    if(!generation||!current||busy||document.querySelector('dialog[open]'))return
+    const elapsed=Date.parse(current.view.now+'+08:00')-Date.parse(current.updated.replace(' ','T')+'+08:00')
+    const daily=localStorage.daily!=='off'&&current.view.now.slice(0,10)!==current.updated.slice(0,10)
+    if((daily||localStorage.background==='on'&&elapsed>=21600000)&&Date.now()-attempted>300000){
+      attempted=Date.now();keepWeek=selected()
+      void run('Fetch',{term:current.term,start:null,silent:true})
+    }
+  },60000)
+  return {extra,online:()=>!!generation,browse,restore,clear:()=>run('Clear'),current:()=>current,saveHours}
 }

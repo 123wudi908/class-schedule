@@ -1,3 +1,5 @@
+#[path = "extras.rs"]
+pub(super) mod extras;
 use super::{Options, Term, EXPIRED};
 use chrono::{Datelike, Local};
 use dom_query::Document;
@@ -223,6 +225,16 @@ pub(super) fn parse(bytes: &[u8], term: Term) -> Result<(String, Preview), Strin
                     return Err("返回课程的学期与所选学期不符".into());
                 }
             }
+        }
+    }
+    for (field, n) in [("XNM", term.year), ("XQM", term.term)] {
+        let v = &raw["xsxx"][field];
+        if !v.is_null()
+            && *v != ""
+            && v.as_u64() != Some(n.into())
+            && v.as_str() != Some(&n.to_string())
+        {
+            return Err("返回的学生学期不符".into());
         }
     }
     let data = Preview::parse(&raw).map_err(|e| format!("课程数据异常，未替换课表：{e}"))?;
