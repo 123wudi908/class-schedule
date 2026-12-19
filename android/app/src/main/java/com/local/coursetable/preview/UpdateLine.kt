@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-internal fun UpdateLine() {
+internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<ApkRelease?>(null) }
@@ -23,6 +23,7 @@ internal fun UpdateLine() {
     var busy by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf<File?>(null) }
     val current = BuildConfig.VERSION_NAME
+    LaunchedEffect(automatic) { if (automatic != null) release=automatic }
     fun allowed() = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
     fun install(file: File) {
         try {
@@ -50,7 +51,7 @@ internal fun UpdateLine() {
             finally { busy = false }
         }
     }
-    SettingLine("检查更新", status.ifBlank { "v$current" }, enabled = !busy) {
+    if (automatic == null) SettingLine("检查更新", status.ifBlank { "v$current" }, enabled = !busy) {
         run("正在检查…") {
             val latest = checkGithub()
             when {
@@ -61,7 +62,7 @@ internal fun UpdateLine() {
         }
     }
     release?.let { latest ->
-        fun close() { release = null; status = ""; ready = null }
+        fun close() { release = null; status = ""; ready = null; dismissed() }
         AlertDialog(onDismissRequest = { if (!busy) close() }, containerColor = paper,
             title = { Text("发现新版本 v" + latest.version) },
             text = { Text(status.ifBlank { "当前 v$current  ·  " + "%.1f MB".format(latest.size / 1e6) }) },
@@ -81,4 +82,24 @@ internal fun UpdateLine() {
                 }) { Text(if (ready == null) "下载并安装" else "安装") }
             })
     }
+}
+
+@Composable
+internal fun StartupUpdate() {
+    val prefs = LocalContext.current.options()
+    var release by remember { mutableStateOf<ApkRelease?>(null) }
+    LaunchedEffect(Unit) {
+        val date = schoolNow().toLocalDate().toString()
+        if (!prefs.getBoolean("autoUpdate", true) || prefs.getString("checked", "") == date) return@LaunchedEffect
+        try {
+            val latest = checkGithub() ?: return@LaunchedEffect
+            if (latest.newerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) release = latest
+            else prefs.edit().putString("checked",date).apply()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Silent check: manual retry remains available. */ }
+    }
+    release?.let { UpdateLine(it) {
+        prefs.edit().putString("checked",schoolNow().toLocalDate().toString()).apply()
+        release=null
+    } }
 }

@@ -18,7 +18,7 @@ internal data class SavedTerm(
             val r = rows.getJSONArray(it)
             val weeks = r.getJSONArray(6)
             Course(r.getString(0), r.getString(1), r.getString(2), r.getInt(3), r.getInt(4),
-                r.getInt(5), List(weeks.length(), weeks::getInt), r.optString(7, ""), r.optString(8, ""), r.optBoolean(9)).also { c ->
+                r.getInt(5), List(weeks.length(), weeks::getInt), r.optString(7, ""), r.optString(8, ""), r.optBoolean(9), r.optString(10, ""), r.optBoolean(11)).also { c ->
                 require(c.dayOfWeek in 1..7 && c.startSection in 1..c.endSection && c.endSection <= times.last().endSection)
             }
         }
@@ -33,14 +33,18 @@ internal data class SavedTerm(
         return Timetable(start, schoolNow(), times, courses, List(warnings.length(), warnings::getString),
             dates.keys().asSequence().associate { it.toInt() to LocalDate.parse(dates.getString(it)) },
             slots.keys().asSequence().associateWith { parseTimes(slots.getJSONArray(it)) },
-            obj.optBoolean("customStart", legacy && start != null), custom, obj.optString("syncedAt"), obj.optString("syncNote"))
+            obj.optBoolean("customStart", legacy && start != null), custom, obj.optString("syncedAt"), obj.optString("syncNote"),
+            obj.optJSONArray("changes")?.let { List(it.length(), it::getString) }.orEmpty(),
+            obj.optJSONArray("exams")?.let { list ->
+                List(list.length()) { i -> list.getJSONArray(i).let { Exam(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) } }
+            }.orEmpty(), obj.optString("examsUpdated"))
     }
 }
 
 internal fun Timetable.encode(): String {
     val rows = JSONArray()
     for (c in courses) rows.put(JSONArray().put(c.name).put(c.teacher).put(c.room)
-        .put(c.dayOfWeek).put(c.startSection).put(c.endSection).put(JSONArray(c.weeks)).put(c.campusId).put(c.campus).put(c.adjusted))
+        .put(c.dayOfWeek).put(c.startSection).put(c.endSection).put(JSONArray(c.weeks)).put(c.campusId).put(c.campus).put(c.adjusted).put(c.classId).put(c.personal))
     fun encodeTimes(list: List<SectionTime>) = JSONArray().apply {
         for (t in list) put(JSONArray().put(t.startSection).put(t.endSection)
             .put(t.start.toString()).put(t.end.toString()))
@@ -52,6 +56,8 @@ internal fun Timetable.encode(): String {
     return JSONObject().put("start", start?.toString().orEmpty()).put("rows", rows)
         .put("mondays", dates).put("official", slots).put("customStart", customStart)
         .put("customTimes", customTimes?.let(::encodeTimes)).put("syncedAt", syncedAt).put("syncNote", syncNote)
+        .put("changes", JSONArray(changes)).put("examsUpdated", examsUpdated)
+        .put("exams", JSONArray().apply { exams.forEach { put(JSONArray(listOf(it.name,it.time,it.room,it.note))) } })
         .put("times", encodeTimes(sectionTimes)).put("warnings", JSONArray(warnings)).toString()
 }
 

@@ -14,8 +14,8 @@ android {
         applicationId = "com.local.coursetable.preview"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1024206
-        versionName = "2.2.0"
+        versionCode = 1024207
+        versionName = "2.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

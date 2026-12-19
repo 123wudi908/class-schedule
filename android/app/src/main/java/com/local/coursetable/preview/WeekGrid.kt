@@ -231,7 +231,7 @@ private fun Lesson(entry: Entry, width: Dp, height: Dp, modifier: Modifier, onTa
     }
 }
 
-private fun weekText(weeks: List<Int>): String {
+internal fun weekText(weeks: List<Int>): String {
     val step = weeks.getOrNull(1)?.minus(weeks.first()) ?: 0
     if (step in 1..2 && weeks.zipWithNext().all { (a, b) -> b - a == step }) {
         val parity = if (step == 1) "" else if (weeks.first() % 2 == 0) "（双周）" else "（单周）"
@@ -250,7 +250,7 @@ private fun Field(label: String, value: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, dismiss: () -> Unit) {
+internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, signedIn: Boolean, adjustments: (Course) -> Unit, dismiss: () -> Unit) {
     val course = entry.course
     val date = table.date(week, course.dayOfWeek)
     val blocks = table.slots(course)
@@ -269,7 +269,12 @@ internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, dismiss: ()
                 Spacer(Modifier.height(5.dp))
                 Text(blocks.joinToString("、") { "${it.start} – ${it.end}" }, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (course.adjusted) Text("教务标记为调课", color = accent)
+            if (course.personal) Text("自定义课程", color=accent)
+            if (course.adjusted) {
+                if (course.classId.isBlank()) Text("有调课 · 刷新课表后查看记录", color=accent)
+                else if (!signedIn) Text("有调课 · 登录后查看记录", color=accent)
+                else TextButton(onClick={ adjustments(course) }) { Text("查看调课详情") }
+            }
             if (course.campus.isNotBlank()) Field("校区", course.campus)
             Field("教室", course.room.ifBlank { "待定" })
             Field("教师", course.teacher.ifBlank { "待定" })

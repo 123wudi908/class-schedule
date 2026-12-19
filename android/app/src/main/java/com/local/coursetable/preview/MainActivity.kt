@@ -54,6 +54,17 @@ class MainActivity : ComponentActivity() {
         target = intent.getStringExtra("lesson")
     }
 
+    override fun onStart() {
+        SyncJob.foreground = true
+        super.onStart()
+        model.readBackgroundChanges()
+        LessonReceiver.refresh(application)
+    }
+    override fun onStop() {
+        super.onStop()
+        SyncJob.foreground = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) target = intent.getStringExtra("lesson")
@@ -100,6 +111,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         SchoolPanel(state, model)
+                        StartupUpdate()
                     }
                     }
                 }
@@ -129,6 +141,9 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
     val entries = remember(table, week) { table.entries(week) }
     val current = table.currentWeek
     var menu by remember { mutableStateOf(false) }
+    var tool by rememberSaveable { mutableStateOf("") }
+    if (tool == "导出课表图片") ExportWeek(table, week) { tool="" }
+    else if (tool.isNotBlank()) ToolsSheet(tool, state, model) { tool = "" }
     val last = table.lastWeek
     val firstDate = table.date(week, 1)
     val range = if (firstDate == null) "开学日未设置"
@@ -181,7 +196,10 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                     })
                     DropdownMenuItem(text = { Text(if (state.signedIn) "学期设置" else "微信登录") },
                         onClick = { menu = false; model.openSchool() })
-                    DropdownMenuItem(text = { Text("外观与作息") }, onClick = { menu = false; model.preferences() })
+                    for (name in listOf("考试安排", "课表变更", "自定义课程", "空闲时间", "导出课表图片")) {
+                        DropdownMenuItem(text = { Text(name) }, onClick = { menu=false; tool=name })
+                    }
+                    DropdownMenuItem(text = { Text("设置") }, onClick = { menu = false; model.preferences() })
                 }
             }
         }
@@ -229,7 +247,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
         )
     }
     entries.firstOrNull { it.index == chosen }?.let {
-        CourseDialog(table, week, it) { chosen = null }
+        CourseDialog(table, week, it, state.signedIn, { c -> chosen = null; model.adjustments(c) }) { chosen = null }
     }
 }
 

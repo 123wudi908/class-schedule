@@ -18,6 +18,7 @@ import java.time.LocalDate
 internal sealed interface SchoolDialog {
     class Progress(val hint: String, val qr: Bitmap? = null) : SchoolDialog
     class Problem(val hint: String) : SchoolDialog
+    class Records(val title: String, val lines: List<String>) : SchoolDialog
     data object Preferences : SchoolDialog
     data object Settings : SchoolDialog
     data object ConfirmEmpty : SchoolDialog
@@ -124,6 +125,19 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 row
             }
             restoreRow(row)
+        }
+    }
+
+    fun readBackgroundChanges() {
+        val old = cached ?: return
+        if (mutable.value.busy) return
+        viewModelScope.launch {
+            val row = withContext(Dispatchers.IO) { runCatching { dao.find(old.owner, old.year, old.code) }.getOrNull() }
+            if (row != null && row.payload != old.payload && cached === old && !mutable.value.busy) {
+                val table = runCatching { row.read() }.getOrNull() ?: return@launch
+                cached = row
+                mutable.value = mutable.value.copy(table=table, updated=table.syncedAt, week=table.currentWeek ?: 1)
+            }
         }
     }
 
@@ -286,8 +300,8 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 withContext(Dispatchers.IO) { http.enrich(fetched, previous, start) }
             }
             val table = result.table
-            if (table.needsEmptyConfirmation(!previous?.courses.isNullOrEmpty() ||
-                    !old.table?.courses.isNullOrEmpty())) {
+            if (fetched.table.needsEmptyConfirmation(previous?.courses?.any { !it.personal } == true ||
+                    old.table?.courses?.any { !it.personal } == true)) {
                 if (automatic) {
                     mutable.value = mutable.value.copy(error = "教务返回空课表，已保留缓存。请手动刷新确认")
                 } else {
@@ -316,6 +330,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 row to encrypted
             }
             restoreRow(row)
+            getApplication<Application>().changesNotice(result.table)
             val unchanged = old.term == term && old.table?.start == result.table.start
             mutable.value = mutable.value.copy(
                 week = if (unchanged && old.week <= result.table.lastWeek) old.week else mutable.value.week,
@@ -323,13 +338,51 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    private fun updateTable(table: Timetable) {
+    private fun updateTable(table: Timetable, showExams: Boolean = false) {
         val row = cached ?: return
         local {
             val saved = withContext(Dispatchers.IO) { row.copy(payload = table.encode()).also { dao.put(it) } }
             cached = saved
-            mutable.value = mutable.value.copy(table = table, week = table.currentWeek ?: 1)
+            mutable.value = mutable.value.copy(table = table, week = if (table.start == mutable.value.table?.start) mutable.value.week else table.currentWeek ?: 1)
+            if (showExams) show(SchoolDialog.Records("考试安排", table.exams.map { it.name + " · " + it.countdown(table) + "\n" + it.time + "  " + it.room }.ifEmpty { listOf("暂无考试") }))
         }
+    }
+
+    fun editPersonal(index: Int, course: Course?) {
+        val table = mutable.value.table ?: return
+        val items = table.courses.toMutableList()
+        if (index < 0 && course != null) items.add(course)
+        else if (items.getOrNull(index)?.personal == true) {
+            if (course == null) items.removeAt(index) else items[index]=course
+        } else return
+        updateTable(table.copy(courses=items))
+    }
+
+    private fun extraQuery(action: suspend (SchoolHttp,Term,Timetable) -> Unit) {
+        val http = session ?: return
+        val table = mutable.value.table ?: return
+        val term = mutable.value.term ?: return
+        val account = owner ?: return
+        runTask("正在查询教务信息") {
+            schoolRequest {
+                if (!http.authenticated()) expired()
+                if (!http.terms().contains(term)) throw SchoolError("学期不可用")
+                http.fetch(term, null, account)
+            }
+            action(http,term,table)
+        }
+    }
+
+    fun queryExams() = extraQuery { http,term,table ->
+        val exams = schoolRequest { http.exams(term) }
+        if (exams.isEmpty() && table.exams.isNotEmpty()) throw SchoolError("查询结果为空，已保留原考试")
+        val updated = table.copy(exams=exams, examsUpdated=schoolNow().toString().replace('T',' '))
+        updateTable(updated, true)
+    }
+
+    fun adjustments(course: Course) = extraQuery { http,_,_ ->
+        val lines = schoolRequest { http.adjustment(course.classId) }
+        show(SchoolDialog.Records("调课详情", lines))
     }
 
     fun setTimes(times: List<SectionTime>) {

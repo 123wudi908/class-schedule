@@ -43,9 +43,20 @@ internal fun ReminderSettings() {
     fun settings(action: String) {
         runCatching { context.startActivity(Intent(action, Uri.parse("package:" + context.packageName))) }
     }
+    var auto by remember { mutableStateOf(prefs.getBoolean("autoUpdate",true)) }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text("启动时检查更新", Modifier.weight(1f), fontSize=15.sp)
+        Switch(auto, { auto=it; prefs.edit().putBoolean("autoUpdate",it).apply() })
+    }
+    var background by remember { mutableStateOf(prefs.getBoolean("background", false)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("后台同步课表 · 约每 6 小时", Modifier.weight(1f), fontSize = 15.sp)
+        Switch(background, { background = context.configureSync(it) })
+    }
     Text("通知与桌面", color = muted, fontSize = 13.sp)
     key(revision) {
-        for ((id, label) in listOf("pinned" to "通知栏课表", "alerts" to "上课提醒")) {
+        for ((id, label) in listOf("pinned" to "通知栏课表", "alerts" to "上课提醒",
+            "exams" to "考前 60 分钟提醒", "changes" to "课表变更提醒")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f))
                 Switch(prefs.getBoolean(id, false), { on ->
@@ -66,6 +77,8 @@ internal fun ReminderSettings() {
                     }, { Text("$n 分钟") })
                 }
             }
+        }
+        if (prefs.getBoolean("alerts", false) || prefs.getBoolean("exams", false)) {
             if (!exact && Build.VERSION.SDK_INT >= 31)
                 TextButton(onClick = { settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }) {
                     Text("允许精确提醒，减少延迟")

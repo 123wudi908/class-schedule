@@ -55,6 +55,12 @@ private fun Context.widget(plan: LessonPlan?, table: Timetable?, limit: Int): Re
         "${day.shortDate()}  ${weekday(day.dayOfWeek.value)}   ·   ${plan?.label.orEmpty()}"
     return RemoteViews(packageName, R.layout.schedule_widget).apply {
         setTextViewText(R.id.headline, title)
+        val until = if (table != null) item?.boundary(table.now)?.epoch() else null
+        setViewVisibility(R.id.remaining, if (until == null) View.GONE else View.VISIBLE)
+        if (until != null) {
+            setChronometerCountDown(R.id.remaining, true)
+            setChronometer(R.id.remaining, android.os.SystemClock.elapsedRealtime() + until - System.currentTimeMillis(), null, true)
+        }
         setTextViewText(R.id.subject, item?.course?.name ?: if (table == null) "打开课表" else plan?.label)
         if (item == null && day != null) setTextViewText(R.id.headline, "${day.shortDate()}  ${weekday(day.dayOfWeek.value)}")
         setTextViewText(R.id.location, item?.let { "${it.range}   ${it.room}" }
@@ -115,7 +121,11 @@ private fun Application.render() {
     val visible = small.isNotEmpty() || large.isNotEmpty() || pinned
     val nextDay = table?.now?.toLocalDate()?.plusDays(1)?.atStartOfDay()
     schedule(0, if (visible) plan?.boundary ?: nextDay else null)
-    schedule(1, plan?.nextReminder)
+    val examTimes = if (allowed && prefs.getBoolean("exams", false) && table != null)
+        table.exams.filter { (it.at ?: table.now) > table.now }.sortedBy { it.at } else emptyList()
+    val upcoming = examTimes.filter { it.at!! <= table!!.now.plusHours(1) }
+    val nextExam = examTimes.drop(upcoming.size).firstOrNull()?.at?.minusHours(1)
+    schedule(1, listOfNotNull(plan?.nextReminder, nextExam).minOrNull())
     if (small.isNotEmpty()) widgetManager.updateAppWidget(small, widget(plan, table, 0))
     for (id in large) {
         val height = widgetManager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 260)
@@ -127,8 +137,20 @@ private fun Application.render() {
     }
     if (table == null || plan == null || row == null) {
         manager.cancelAll()
-        prefs.edit().remove("delivered").apply()
+        syncCalendar(null,null)
+        prefs.edit().remove("delivered").remove("examAlert").apply()
         return
+    }
+    if (!prefs.getBoolean("changes",false)) manager.cancel(103)
+    if (upcoming.isEmpty()) manager.cancel(102)
+    else {
+        val token = "${row.owner.hashCode()}/${upcoming.hashCode()}"
+        if (prefs.getString("examAlert", null) != token) {
+            manager.notify(102, notice("alert", "考试即将开始", upcoming.joinToString("\\n") {
+                "${it.at!!.toLocalTime()}  ${it.name} · ${it.room}"
+            }).setTimeoutAfter((upcoming.last().at!!.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
+            prefs.edit().putString("examAlert", token).apply()
+        }
     }
     if (pinned) {
         val lesson = plan.focus
@@ -141,17 +163,19 @@ private fun Application.render() {
         }
         manager.notify(100, builder.build())
     } else manager.cancel(100)
+    syncCalendar(row,table)
     val due = plan.due
     if (due.isEmpty()) {
         manager.cancel(101)
         return
     }
     val keys = due.map { "${row.owner.hashCode()}/${it.key}/${it.begin}" }.toSet()
-    if (prefs.getStringSet("delivered", emptySet())?.containsAll(keys) != true) {
+    val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty()
+    if (!delivered.containsAll(keys)) {
         val text = due.joinToString("\n") { "${it.begin.toLocalTime()}  ${it.course.name} · ${it.room}" }
         manager.notify(101, notice("alert", "即将上课", text, due.first())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setTimeoutAfter((due.last().begin.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
-        prefs.edit().putStringSet("delivered", keys).apply()
+        prefs.edit().putStringSet("delivered", keys + delivered.filter { it.substringAfter('/').startsWith(table.now.toLocalDate().toString()) }).apply()
     }
 }

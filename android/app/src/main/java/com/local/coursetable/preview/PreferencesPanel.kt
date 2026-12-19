@@ -130,6 +130,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                                 color = muted, fontSize = 12.sp)
                         }
                         ReminderSettings()
+                        CalendarSetting()
                         UpdateLine()
                         HorizontalDivider(color = hairline)
                         if (state.signedIn || table != null) {

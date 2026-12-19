@@ -68,13 +68,14 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
     val table = result.table
     val params = "xnm=${term.year}&xqm=${term.code}"
     val notes = mutableListOf<String>()
+    val extras = prior?.courses.orEmpty().filter { it.personal }
     val latest = optional {
         val ref = "$JW/kbcx/xskbcxZccx_cxXskbcxIndex.html?gnmkdm=N2154&layout=default"
         teachingWeeks(request("$JW/kbcx/xskbcxZccx_cxZcByXnxq.html", ref, params).academicBody())
-            .also { dates -> require(table.courses.all { dates.keys.containsAll(it.weeks) }) }
+            .also { dates -> require((table.courses + extras).all { dates.keys.containsAll(it.weeks) }) }
     }
     val calendar = latest ?: prior?.mondays.orEmpty().takeIf { dates ->
-        table.courses.all { dates.keys.containsAll(it.weeks) }
+        (table.courses + extras).all { dates.keys.containsAll(it.weeks) }
     }.orEmpty()
     if (latest == null) notes.add(if (calendar.isEmpty()) "周次未同步" else "沿用已存周次")
     val official = prior?.official.orEmpty().toMutableMap()
@@ -89,6 +90,8 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
     if (table.campuses.isEmpty() || table.campuses.any { it !in official }) notes.add("部分作息未同步")
     val custom = requestedStart != null || prior?.customStart == true
     val enriched = table.copy(mondays = calendar, official = official,
+        courses = table.courses + extras, changes = table.compareWith(prior),
+        exams = prior?.exams.orEmpty(), examsUpdated = prior?.examsUpdated.orEmpty(),
         syncedAt = schoolNow().toString().replace('T',' '), syncNote = notes.distinct().joinToString(" · "))
         .withSettings(custom, requestedStart ?: prior?.start, prior?.customTimes)
     return PersonalSchedule(result.owner, term, enriched)

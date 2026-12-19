@@ -33,7 +33,7 @@ internal fun SchoolPanel(state: ScheduleState, model: ScheduleViewModel) {
     AlertDialog(
         onDismissRequest = model::dismiss,
         containerColor = paper, shape = RoundedCornerShape(16.dp),
-        title = { Text(if (dialog is SchoolDialog.ConfirmEmpty) "该学期没有课程"
+        title = { Text(if (dialog is SchoolDialog.Records) dialog.title else if (dialog is SchoolDialog.ConfirmEmpty) "该学期没有课程"
             else if (state.signedIn) "教务查询" else "微信登录", fontSize = 19.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -46,6 +46,7 @@ internal fun SchoolPanel(state: ScheduleState, model: ScheduleViewModel) {
                         if (dialog.qr != null) Text("请用另一台设备上的微信扫一扫，并确认登录。请勿分享二维码。",
                             fontSize = 13.sp, color = muted)
                     }
+                    is SchoolDialog.Records -> dialog.lines.forEach { Text(it, Modifier.fillMaxWidth()) }
                     is SchoolDialog.Problem -> Text(dialog.hint, color = danger)
                     SchoolDialog.ConfirmEmpty -> Text("教务系统返回了空课表。要用它替换当前课表吗？")
                     else -> Unit
@@ -53,7 +54,7 @@ internal fun SchoolPanel(state: ScheduleState, model: ScheduleViewModel) {
             }
         },
         dismissButton = {
-            TextButton(onClick = model::dismiss) { Text(if (dialog is SchoolDialog.Problem) "关闭" else "取消") }
+            TextButton(onClick = model::dismiss) { Text(if (dialog is SchoolDialog.Problem || dialog is SchoolDialog.Records) "关闭" else "取消") }
         },
         confirmButton = {
             when (dialog) {

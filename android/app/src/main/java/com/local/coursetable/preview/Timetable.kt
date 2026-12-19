@@ -13,7 +13,8 @@ data class Course(
     val startSection: Int,
     val endSection: Int,
     val weeks: List<Int>,
-    val campusId: String = "", val campus: String = "", val adjusted: Boolean = false
+    val campusId: String = "", val campus: String = "", val adjusted: Boolean = false,
+    val classId: String = "", val personal: Boolean = false
 )
 
 data class SectionTime(val startSection: Int, val endSection: Int, val start: LocalTime, val end: LocalTime)
@@ -40,7 +41,9 @@ data class Timetable(
     val customStart: Boolean = false,
     val customTimes: List<SectionTime>? = null,
     val syncedAt: String = "",
-    val syncNote: String = ""
+    val syncNote: String = "",
+    val changes: List<String> = emptyList(), val exams: List<Exam> = emptyList(),
+    val examsUpdated: String = ""
 ) {
     val currentWeek: Int? get() = weekOf(now.toLocalDate())
 

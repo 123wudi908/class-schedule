@@ -112,7 +112,7 @@ internal fun parseTimes(times: JSONArray): List<SectionTime> {
     }
 }
 
-// Class identifiers are only needed during merging. Persist the seven display fields.
+// Class identifiers are only needed during merging. Retain the adjustment lookup ID on adjusted courses.
 private data class MergeKey(val course: Course, val teachingClass: String, val code: String)
 
 internal fun Timetable.needsEmptyConfirmation(hasCachedCourses: Boolean) =
@@ -160,7 +160,8 @@ internal fun parseSchedule(
             for (range in sections) {
                 require(range.last <= blocks.last().endSection) { "节次超出作息范围" }
                 val course = Course(name, row.text("xm"), row.text("cdmc"), day, range.first, range.last,
-                    emptyList(), row.text("xqh_id", true), row.text("xqmc"), row.optString("jxbsftkbj") == "1")
+                    emptyList(), row.text("xqh_id", true), row.text("xqmc"), row.optString("jxbsftkbj") == "1",
+                    if (row.optString("jxbsftkbj") == "1") row.text("jxb_id", true) else "")
                 val key = MergeKey(course, row.text("jxbmc"), row.text("kch", true))
                 merged.getOrPut(key) { sortedSetOf() }.addAll(weeks)
             }
