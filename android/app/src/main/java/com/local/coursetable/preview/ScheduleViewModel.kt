@@ -14,7 +14,6 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalDateTime
 
 internal sealed interface SchoolDialog {
     class Progress(val hint: String, val qr: Bitmap? = null) : SchoolDialog
@@ -28,6 +27,7 @@ internal data class ScheduleState(
     val table: Timetable? = null,
     val saved: List<Term> = emptyList(),
     val updated: String = "",
+    val suggested: Term? = null,
     val week: Int = 1,
     val busy: Boolean = false,
     val error: String? = null,
@@ -56,6 +56,13 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
     fun appearance(value: Appearance) {
         _appearance.value = value
         prefs.edit().putInt("theme", value.theme).putBoolean("teachers", value.teachers).apply()
+    }
+
+    private val _daily = MutableStateFlow(prefs.getBoolean("daily", true))
+    val daily = _daily.asStateFlow()
+    fun setDaily(enabled: Boolean) {
+        _daily.value = enabled
+        prefs.edit().putBoolean("daily", enabled).apply()
     }
 
     init {
@@ -102,7 +109,8 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
         owner = row.owner
         cached = row
         mutable.value = mutable.value.copy(table = table, week = table.currentWeek ?: 1,
-            term = Term(row.year, row.code), saved = saved, updated = row.updated)
+            term = Term(row.year, row.code), saved = saved, updated = table.syncedAt.ifBlank { row.updated },
+            suggested = mutable.value.options?.marked?.takeIf { Term(row.year, row.code).isBefore(it) })
     }
 
     fun switchTo(term: Term) {
@@ -128,14 +136,14 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
         val old = mutable.value
         val row = cached ?: return
         val term = old.term ?: return
-        if (old.busy || old.dialog != null || session == null || task?.isActive == true) return
-        if (!shouldRefresh(row.updated, row.attempted, LocalDate.now(), System.currentTimeMillis())) return
-        query(term, old.table?.start, true)
+        if (!_daily.value || old.busy || old.dialog != null || session == null || task?.isActive == true) return
+        if (!shouldRefresh(if (old.table?.syncedAt.isNullOrEmpty()) "" else row.updated, row.attempted, schoolNow().toLocalDate(), System.currentTimeMillis())) return
+        query(term, null, true)
     }
 
     fun selectWeek(week: Int) {
         val state = mutable.value
-        if (!state.busy && week in 1..maxOf(30, state.table?.currentWeek ?: 1)) {
+        if (!state.busy && week in 1..(state.table?.lastWeek ?: 30)) {
             mutable.value = state.copy(week = week)
         }
     }
@@ -144,7 +152,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
         val old = mutable.value
         val table = old.table ?: return
         if (old.term == null) return
-        val fresh = table.copy(now = LocalDateTime.now())
+        val fresh = table.copy(now = schoolNow())
         val follow = old.week == (table.currentWeek ?: 1)
         mutable.value = old.copy(table = fresh, week = if (follow) fresh.currentWeek ?: 1 else old.week)
     }
@@ -233,7 +241,10 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             }
             show(SchoolDialog.Progress("正在读取教务学期"))
             val terms = schoolRequest { http.terms() }
-            mutable.value = mutable.value.copy(options = terms, dialog = SchoolDialog.Settings)
+            mutable.value = mutable.value.copy(options = terms)
+            if (mutable.value.term == null && terms.marked != null) {
+                query(terms.marked, null, known = terms)
+            } else show(SchoolDialog.Settings)
         }
     }
 
@@ -243,7 +254,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             network.withLock { withContext(Dispatchers.IO) { block() } }
         } ?: throw SchoolError("教务请求超时，请重试")
 
-    fun query(term: Term, start: LocalDate?, automatic: Boolean = false) {
+    fun query(term: Term, start: LocalDate?, automatic: Boolean = false, known: TermOptions? = null) {
         val http = session ?: return
         val old = mutable.value
         if (old.busy || (term != old.term && old.options?.contains(term) != true) ||
@@ -257,11 +268,11 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             }
             val (fetched, options) = schoolRequest {
                 if (!http.authenticated()) expired()
-                val options = old.options ?: http.terms()
-                if (!options.contains(term)) throw SchoolError("教务系统未提供此学期，请重新选择")
-                http.fetch(term, start, expected) to options
+                val options = known ?: http.terms()
+                (if (options.contains(term)) http.fetch(term, start, expected) else null) to options
             }
-            mutable.value = mutable.value.copy(options = options)
+            mutable.value = mutable.value.copy(options = options, suggested = options.marked?.takeIf { it != term && term.isBefore(it) })
+            if (fetched == null) throw SchoolError("教务系统未提供此学期，请重新选择")
             val previous = try {
                 withContext(Dispatchers.IO) { dao.find(fetched.owner, term.year, term.code)?.read() }
             } catch (e: CancellationException) {
@@ -269,10 +280,10 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             } catch (_: Exception) {
                 throw SchoolError("已收到课表，本地缓存读取失败")
             }
-            val table = fetched.table.copy(
-                start = if (term == old.term) start else start ?: previous?.start,
-                sectionTimes = previous?.sectionTimes ?: fetched.table.sectionTimes)
-            val result = PersonalSchedule(fetched.owner, term, table)
+            val result = network.withLock {
+                withContext(Dispatchers.IO) { http.enrich(fetched, previous, start) }
+            }
+            val table = result.table
             if (table.needsEmptyConfirmation(!previous?.courses.isNullOrEmpty() ||
                     !old.table?.courses.isNullOrEmpty())) {
                 if (automatic) {
@@ -295,7 +306,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             val (row, encrypted) = withContext(Dispatchers.IO) {
                 val encrypted = runCatching { ticket?.let { SessionVault.seal(result.owner, it) } }.getOrNull()
                 val row = SavedTerm(result.owner, term.year, term.code, result.table.encode(),
-                    LocalDate.now().toString(), 0)
+                    schoolNow().toLocalDate().toString(), 0)
                 db.runInTransaction {
                     dao.put(row)
                     dao.activate(Active(owner = row.owner, year = row.year, code = row.code, encrypted = encrypted))
@@ -305,7 +316,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             restoreRow(row)
             val unchanged = old.term == term && old.table?.start == result.table.start
             mutable.value = mutable.value.copy(
-                week = if (unchanged) old.week else mutable.value.week,
+                week = if (unchanged && old.week <= result.table.lastWeek) old.week else mutable.value.week,
                 error = if (encrypted == null) "课表已保存，登录状态未保存" else null)
         }
     }
@@ -321,11 +332,19 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
 
     fun setTimes(times: List<SectionTime>) {
         val table = mutable.value.table ?: return
-        updateTable(table.copy(sectionTimes = times))
+        updateTable(table.withSettings(table.customStart, table.start, times))
+    }
+
+    fun restoreOfficial() {
+        val table = mutable.value.table ?: return
+        val keepDate = table.customStart && table.mondays.isEmpty()
+        val keepTimes = table.campuses.isEmpty() || table.campuses.any { it !in table.official }
+        updateTable(table.withSettings(keepDate, table.start, table.customTimes.takeIf { keepTimes }))
     }
 
     fun setStart(start: LocalDate?) {
         if (start != null && start.dayOfWeek != DayOfWeek.MONDAY) return
-        updateTable(mutable.value.table?.copy(start = start, now = LocalDateTime.now()) ?: return)
+        val table = mutable.value.table ?: return
+        updateTable(table.withSettings(start != null, start, table.customTimes))
     }
 }

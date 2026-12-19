@@ -34,7 +34,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 internal val accent @Composable get() = MaterialTheme.colorScheme.primary
 internal val ink @Composable get() = MaterialTheme.colorScheme.onSurface
@@ -112,7 +111,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
     val entries = remember(table, week) { table.entries(week) }
     val current = table.currentWeek
     var menu by remember { mutableStateOf(false) }
-    val last = maxOf(30, current ?: 1)
+    val last = table.lastWeek
     val firstDate = table.date(week, 1)
     val range = if (firstDate == null) "开学日未设置"
         else "${firstDate.shortDate()} – ${firstDate.plusDays(6).shortDate()}"
@@ -140,10 +139,10 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                 Text(range, color = muted, fontSize = 12.sp, maxLines = 1)
             }
             WeekArrow("‹", "上一周", week > 1) { select(week - 1) }
-            TextButton(onClick = { current?.let(select) }, enabled = current != null,
+            TextButton(onClick = { if (current == null) picker = true else select(current) },
                 contentPadding = PaddingValues(horizontal = 10.dp),
                 colors = ButtonDefaults.textButtonColors(containerColor = accent.copy(.10f))) {
-                Text(if (current == null) "待定" else "本周", fontWeight = FontWeight.SemiBold)
+                Text(if (current == null) "选周" else "本周", fontWeight = FontWeight.SemiBold)
             }
             WeekArrow("›", "下一周", week < last) { select(week + 1) }
             Box {
@@ -160,7 +159,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                     HorizontalDivider(color = hairline)
                     if (state.signedIn) DropdownMenuItem(text = { Text("刷新课表") }, onClick = {
                         menu = false
-                        state.term?.let { model.query(it, table.start) }
+                        state.term?.let { model.query(it, null) }
                     })
                     DropdownMenuItem(text = { Text(if (state.signedIn) "学期设置" else "微信登录") },
                         onClick = { menu = false; model.openSchool() })
@@ -169,6 +168,9 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
             }
         }
         if (error != null) Text(error, color = danger, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
+        state.suggested?.takeIf { state.signedIn }?.let { term ->
+            TextButton(onClick = { model.query(term, null) }) { Text("切换到教务当前学期 · " + term.label) }
+        }
         NextLine(table)
         WeekGrid(table, week, entries) { chosen = it.index }
     }
@@ -183,7 +185,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                     Text((state.term?.label ?: "课表") + "  ·  ${table.now.toLocalDate()}",
                         color = muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
                     table.warnings.forEach { Text(it, color = danger) }
-                    (1..30).chunked(5).forEach { weeks ->
+                    (1..last).chunked(5).forEach { weeks ->
                         Row {
                             weeks.forEach { number ->
                                 TextButton(
@@ -222,7 +224,7 @@ private fun WeekArrow(glyph: String, label: String, enabled: Boolean, action: ()
 
 @Composable
 private fun NextLine(table: Timetable) {
-    val next = remember(table) { table.nextCourse() }
+    val next = remember(table) { table.status() }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
             .background(soft, RoundedCornerShape(14.dp))
@@ -237,15 +239,9 @@ private fun NextLine(table: Timetable) {
             drawLine(blue, center, center - Offset(0f, 4.dp.toPx()), w)
             drawLine(blue, center, center + Offset(3.dp.toPx(), 2.dp.toPx()), w)
         }
-        Text("下一节", color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-        if (next == null) {
-            Text(if (table.start == null) "开学日未设置" else "暂无后续课程", fontSize = 12.sp)
-        } else {
-            val date = next.at.toLocalDate()
-            val day = if (date == table.now.toLocalDate()) "今天" else date.shortDate()
-            Text("${next.course.name} · ${next.course.room.ifBlank { "待定" }}", Modifier.weight(1f),
-                fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$day ${next.at.format(DateTimeFormatter.ofPattern("HH:mm"))}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
+        Text(next.label, color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        Text(next.content, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (next.time.isNotEmpty()) Text(next.time, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

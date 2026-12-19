@@ -108,7 +108,7 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                         ) {
                             Text("${block.startSection}–${block.endSection}", color = ink,
                                 fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text("${block.start}\n${block.end}", color = muted,
+                            Text(if (table.campuses.size > 1 && table.customTimes == null) "分校区" else "${block.start}\n${block.end}", color = muted,
                                 lineHeight = 14.sp, fontSize = 10.sp, textAlign = TextAlign.Center)
                         }
                     }
@@ -156,7 +156,8 @@ internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (
                             show(lesson)
                         }.padding(vertical = 9.dp)) {
                             Text(course.name, fontWeight = FontWeight.SemiBold)
-                            Text("${times[lesson.startRow].start}–${times[lesson.endRow].end}  " +
+                            val schedule = table.slots(course)
+                            Text("${schedule.first().start}–${schedule.last().end}  " +
                                 "${course.room.ifBlank { "待定" }}  ${course.teacher.ifBlank { "待定" }}",
                                 color = muted, fontSize = 13.sp)
                             if (lesson.conflict) Text("节次冲突", color = danger)
@@ -192,7 +193,7 @@ private fun Lesson(entry: Entry, width: Dp, height: Dp, modifier: Modifier, onTa
     val text = if (entry.ongoing) Color.White else fg
     val room = course.room.ifBlank { "待定" }
     val teacher = course.teacher.ifBlank { "待定" }
-    val status = listOfNotNull(if (entry.ongoing) "进行中" else null, if (entry.conflict) "冲突" else null)
+    val status = listOfNotNull(if (course.adjusted) "调" else null, if (entry.ongoing) "进行中" else null, if (entry.conflict) "冲突" else null)
         .joinToString(" ")
     val shape = RoundedCornerShape(10.dp)
     val scale = LocalDensity.current.fontScale
@@ -252,7 +253,7 @@ private fun Field(label: String, value: String) {
 internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, dismiss: () -> Unit) {
     val course = entry.course
     val date = table.date(week, course.dayOfWeek)
-    val blocks = table.sectionTimes.subList(entry.startRow, entry.endRow + 1)
+    val blocks = table.slots(course)
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = paper,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
@@ -268,6 +269,8 @@ internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, dismiss: ()
                 Spacer(Modifier.height(5.dp))
                 Text(blocks.joinToString("、") { "${it.start} – ${it.end}" }, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             }
+            if (course.adjusted) Text("教务标记为调课", color = accent)
+            if (course.campus.isNotBlank()) Field("校区", course.campus)
             Field("教室", course.room.ifBlank { "待定" })
             Field("教师", course.teacher.ifBlank { "待定" })
             HorizontalDivider(color = hairline)

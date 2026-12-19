@@ -35,15 +35,16 @@ internal fun editedTimes(blocks: List<SectionTime>, values: List<String>): List<
 internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
     val appearance by model.appearance.collectAsState()
     var screen by rememberSaveable { mutableStateOf("设置") }
+    val daily by model.daily.collectAsState()
     val table = state.table
     fun back() { screen = "设置" }
     val close = { if (screen == "设置") model.dismiss() else back() }
     var date by rememberSaveable { mutableStateOf(table?.start?.toString().orEmpty()) }
     val monday = runCatching { LocalDate.parse(date) }.getOrNull()
     val validDate = date.isBlank() || monday?.dayOfWeek?.value == 1
-    val blocks = table?.sectionTimes.orEmpty()
+    val blocks = table?.primaryTimes.orEmpty()
     fun fields(times: List<SectionTime>) = ArrayList(times.flatMap { listOf(it.start.toString(), it.end.toString()) })
-    var values by rememberSaveable { mutableStateOf(fields(blocks)) }
+    var values by rememberSaveable(blocks) { mutableStateOf(fields(blocks)) }
     val times = remember(values) { runCatching { editedTimes(blocks, values) }.getOrNull() }
     ModalBottomSheet(onDismissRequest = model::dismiss, containerColor = paper,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -60,14 +61,14 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                     "开学日" -> {
                         OutlinedTextField(date, { date = it }, singleLine = true,
                             label = { Text("第一周周一 YYYY-MM-DD") }, isError = !validDate)
-                        Text(if (validDate) "留空可清除开学日" else "请填写有效的周一日期", color = if (validDate) muted else danger)
+                        Text(if (validDate) "留空恢复教务开学日" else "请填写有效的周一日期", color = if (validDate) muted else danger)
                     }
                     "本学期作息" -> {
-                        Text("使用 24 小时制，例如 08:20", color = muted)
+                        Text("手动设置应用于本学期所有校区，使用 24 小时制", color = muted)
                         blocks.forEachIndexed { i, block ->
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("${block.startSection}–${block.endSection}", Modifier.width(44.dp))
+                                Text(if (block.startSection == block.endSection) "第${block.startSection}节" else "${block.startSection}–${block.endSection}", Modifier.width(48.dp))
                                 repeat(2) { j ->
                                     val k = i * 2 + j
                                     OutlinedTextField(values[k], { input ->
@@ -78,7 +79,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             }
                         }
                         if (times == null) Text("请检查时间格式、先后顺序和重叠时段", color = danger)
-                        TextButton(onClick = { values = fields(parseTimes(JSONArray(defaultTimes))) }) { Text("恢复默认作息") }
+                        TextButton(onClick = { values = fields(blocks) }) { Text("撤销编辑") }
                     }
                     else -> {
                         Text("外观", color = muted, fontSize = 13.sp)
@@ -98,6 +99,10 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             Text("课程卡片显示教师", Modifier.weight(1f), fontSize = 15.sp)
                             Switch(appearance.teachers, { model.appearance(appearance.copy(teachers = it)) })
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("每日自动更新", Modifier.weight(1f), fontSize = 15.sp)
+                            Switch(daily, model::setDaily)
+                        }
                         if (table != null) {
                             Text("我的课表", color = muted, fontSize = 13.sp)
                             Column(Modifier.fillMaxWidth().background(soft, RoundedCornerShape(18.dp))) {
@@ -105,10 +110,23 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                                     SettingLine(term.label, if (term == state.term) "当前" else "切换",
                                         enabled = term != state.term) { model.switchTo(term) }
                                 }
-                                SettingLine("开学日", table.start?.toString() ?: "未设置") { screen = "开学日" }
-                                SettingLine("本学期作息", "${blocks.size} 个时段") { screen = "本学期作息" }
+                                val names = table.courses.map { it.campus.ifBlank { it.campusId } }
+                                    .filter { it.isNotBlank() }.distinct().joinToString("、")
+                                SettingLine("校区", names.ifBlank { "未识别" }, false) {}
+                                SettingLine("周次范围", if (table.mondays.isEmpty()) "未同步" else "第 1–${table.lastWeek} 周", false) {}
+                                val source = when {
+                                    table.customTimes != null -> "自定义"
+                                    table.campuses.isEmpty() || table.campuses.any { it !in table.official } -> "含默认值"
+                                    else -> "教务"
+                                }
+                                SettingLine(if (table.customStart) "开学日 · 手动" else "开学日", table.start?.toString() ?: "未设置") { screen = "开学日" }
+                                SettingLine("本学期作息", "$source · ${blocks.size} 个时段") { screen = "本学期作息" }
                             }
-                            Text("更新于 ${state.updated} · " + if (state.signedIn) "每日自动刷新" else "离线查看",
+                            if (table.canRestore)
+                                TextButton(onClick = model::restoreOfficial) { Text("恢复教务数据") }
+                            if (table.syncNote.isNotBlank()) Text(table.syncNote, color = danger, fontSize = 13.sp)
+                            if (state.signedIn) TextButton(onClick = { state.term?.let { model.query(it, null) } }) { Text("立即同步") }
+                            Text("更新于 ${state.updated} · " + if (state.signedIn) "已登录" else "离线查看",
                                 color = muted, fontSize = 12.sp)
                         }
                         UpdateLine()

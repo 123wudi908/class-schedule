@@ -43,7 +43,7 @@ internal fun SchoolPanel(state: ScheduleState, model: ScheduleViewModel) {
                         if (dialog.qr == null) CircularProgressIndicator(Modifier.size(28.dp))
                         else Image(dialog.qr.asImageBitmap(), "学校微信登录二维码", Modifier.size(208.dp))
                         Text(dialog.hint)
-                        if (dialog.qr != null) Text("同一部手机可截图后，在微信「扫一扫」中从相册识别。请勿分享二维码。",
+                        if (dialog.qr != null) Text("请用另一台设备上的微信扫一扫，并确认登录。请勿分享二维码。",
                             fontSize = 13.sp, color = muted)
                     }
                     is SchoolDialog.Problem -> Text(dialog.hint, color = danger)
@@ -110,18 +110,18 @@ private fun TermSettings(state: ScheduleState, options: TermOptions, model: Sche
                     if (date != null) TextButton(onClick = { date = null }) { Text("清除") }
                 }
                 if (!valid) Text("请选择第一教学周的周一", color = danger)
-                else if (start == null) Text("设置第一周的周一后，即可定位本周和下一节课。", color = muted, fontSize = 13.sp)
+                else if (start == null) Text("留空将自动获取第一教学周周一。", color = muted, fontSize = 13.sp)
                 if (selected != null && selected == state.term && start != original && valid) {
                     TextButton(onClick = { model.setStart(start) }) { Text("仅更新开学日") }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = hairline)
-                Text("课表将保存在本机。切换已保存学期时，留空可沿用该学期的开学日。", color = muted, fontSize = 13.sp)
+                Text("已保存的手动设置优先。可在设置中恢复教务数据。", color = muted, fontSize = 13.sp)
                 TextButton(onClick = { model.logout() }) { Text("退出登录", color = danger) }
             }
         },
         dismissButton = { TextButton(onClick = model::dismiss) { Text("关闭") } },
         confirmButton = {
-            Button(enabled = selected != null && valid, onClick = { selected?.let { model.query(it, start) } }) {
+            Button(enabled = selected != null && valid, onClick = { selected?.let { model.query(it, start.takeIf { start != original }) } }) {
                 Text("查询课表")
             }
         }

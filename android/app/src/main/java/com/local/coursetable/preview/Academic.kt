@@ -6,12 +6,13 @@ import java.time.LocalDateTime
 
 private const val ENTRY = "$JW/sso/jziotlogin"
 private const val INDEX = "$JW/xtgl/index_initMenu.html"
-private const val PAGE = "$JW/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N253508&layout=default"
+internal const val PAGE = "$JW/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N253508&layout=default"
 private const val TABLE = "$JW/kbcx/xskbcx_cxXsgrkb.html"
 private val ssoEndpoints = setOf(ENTRY, INDEX, "$JW/ticketlogin", "$JW/xtgl/login_slogin.html", "$CAS/login")
 private val loginForm = Regex("""(?i)统一身份认证登录|login_slogin|(?:type|id)\s*=\s*['"]?(?:password|casLoginForm|loginForm)\b""")
 
 internal data class Term(val year: Int, val code: Int) {
+    fun isBefore(other: Term) = year < other.year || (year == other.year && code < other.code)
     val yearLabel get() = "$year–" + (year + 1)
     val label get() = yearLabel + if (code == 3) " 第一学期" else " 第二学期"
 }
@@ -78,7 +79,7 @@ internal fun parseTerms(html: String): TermOptions {
     return TermOptions(years.toList(), codes.toList(), if (year != null && code != null) Term(year, code) else null)
 }
 
-private fun Reply.academicBody(): String {
+internal fun Reply.academicBody(): String {
     if (redirect?.endpoint() in setOf("$CAS/login", "$JW/xtgl/login_slogin.html")) expired()
     return text().trimStart('\uFEFF').trim()
 }
@@ -120,11 +121,14 @@ internal fun parsePersonal(text: String, term: Term, start: LocalDate?, owner: S
             throw SchoolError("返回课表与所选学期不符")
     }
     checkTerm(raw)
+    raw.optJSONObject("xsxx")?.let { info ->
+        checkTerm(JSONObject().put("xnm", info.opt("XNM")).put("xqm", info.opt("XQM")))
+    }
     for (i in 0 until rows.length()) {
         checkTerm(rows.optJSONObject(i) ?: throw SchoolError("第 ${i + 1} 条课程记录格式异常"))
     }
     val table = try {
-        parseSchedule(raw, start, LocalDateTime.now())
+        parseSchedule(raw, start, schoolNow())
     } catch (e: IllegalArgumentException) {
         throw SchoolError(e.message?.takeIf { it.startsWith("第 ") && it.endsWith("异常") }
             ?: "课表作息格式异常")

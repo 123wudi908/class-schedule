@@ -4,7 +4,6 @@ import androidx.room.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
-import java.time.LocalDateTime
 
 @Entity(primaryKeys = ["owner", "year", "code"])
 internal data class SavedTerm(
@@ -19,25 +18,41 @@ internal data class SavedTerm(
             val r = rows.getJSONArray(it)
             val weeks = r.getJSONArray(6)
             Course(r.getString(0), r.getString(1), r.getString(2), r.getInt(3), r.getInt(4),
-                r.getInt(5), List(weeks.length(), weeks::getInt)).also { c ->
+                r.getInt(5), List(weeks.length(), weeks::getInt), r.optString(7, ""), r.optString(8, ""), r.optBoolean(9)).also { c ->
                 require(c.dayOfWeek in 1..7 && c.startSection in 1..c.endSection && c.endSection <= times.last().endSection)
             }
         }
         val warnings = obj.getJSONArray("warnings")
-        return Timetable(obj.optString("start").takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
-            LocalDateTime.now(), times, courses, List(warnings.length(), warnings::getString))
+        val start = obj.optString("start").takeIf { it.isNotEmpty() }?.let(LocalDate::parse)
+        val dates = obj.optJSONObject("mondays") ?: JSONObject()
+        val slots = obj.optJSONObject("official") ?: JSONObject()
+        // 2.1.x stored only a manual date and six time blocks.
+        val legacy = !obj.has("mondays")
+        val custom = obj.optJSONArray("customTimes")?.let(::parseTimes)
+            ?: times.takeIf { legacy && times != parseTimes(JSONArray(defaultTimes)) }
+        return Timetable(start, schoolNow(), times, courses, List(warnings.length(), warnings::getString),
+            dates.keys().asSequence().associate { it.toInt() to LocalDate.parse(dates.getString(it)) },
+            slots.keys().asSequence().associateWith { parseTimes(slots.getJSONArray(it)) },
+            obj.optBoolean("customStart", legacy && start != null), custom, obj.optString("syncedAt"), obj.optString("syncNote"))
     }
 }
 
 internal fun Timetable.encode(): String {
     val rows = JSONArray()
     for (c in courses) rows.put(JSONArray().put(c.name).put(c.teacher).put(c.room)
-        .put(c.dayOfWeek).put(c.startSection).put(c.endSection).put(JSONArray(c.weeks)))
-    val times = JSONArray()
-    for (t in sectionTimes) times.put(JSONArray().put(t.startSection).put(t.endSection)
-        .put(t.start.toString()).put(t.end.toString()))
+        .put(c.dayOfWeek).put(c.startSection).put(c.endSection).put(JSONArray(c.weeks)).put(c.campusId).put(c.campus).put(c.adjusted))
+    fun encodeTimes(list: List<SectionTime>) = JSONArray().apply {
+        for (t in list) put(JSONArray().put(t.startSection).put(t.endSection)
+            .put(t.start.toString()).put(t.end.toString()))
+    }
+    val dates = JSONObject()
+    mondays.forEach { (week, date) -> dates.put(week.toString(), date.toString()) }
+    val slots = JSONObject()
+    official.forEach { (id, list) -> slots.put(id, encodeTimes(list)) }
     return JSONObject().put("start", start?.toString().orEmpty()).put("rows", rows)
-        .put("times", times).put("warnings", JSONArray(warnings)).toString()
+        .put("mondays", dates).put("official", slots).put("customStart", customStart)
+        .put("customTimes", customTimes?.let(::encodeTimes)).put("syncedAt", syncedAt).put("syncNote", syncNote)
+        .put("times", encodeTimes(sectionTimes)).put("warnings", JSONArray(warnings)).toString()
 }
 
 internal fun shouldRefresh(updated: String, attempted: Long, today: LocalDate, now: Long) =

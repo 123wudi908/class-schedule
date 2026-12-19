@@ -12,7 +12,8 @@ data class Course(
     val dayOfWeek: Int,
     val startSection: Int,
     val endSection: Int,
-    val weeks: List<Int>
+    val weeks: List<Int>,
+    val campusId: String = "", val campus: String = "", val adjusted: Boolean = false
 )
 
 data class SectionTime(val startSection: Int, val endSection: Int, val start: LocalTime, val end: LocalTime)
@@ -33,17 +34,35 @@ data class Timetable(
     val now: LocalDateTime,
     val sectionTimes: List<SectionTime>,
     val courses: List<Course>,
-    val warnings: List<String>
+    val warnings: List<String>,
+    val mondays: Map<Int, LocalDate> = emptyMap(),
+    val official: Map<String, List<SectionTime>> = emptyMap(),
+    val customStart: Boolean = false,
+    val customTimes: List<SectionTime>? = null,
+    val syncedAt: String = "",
+    val syncNote: String = ""
 ) {
     val currentWeek: Int? get() = weekOf(now.toLocalDate())
 
+    val lastWeek: Int get() = mondays.keys.maxOrNull() ?: 30
+    val campuses get() = courses.map { it.campusId }.distinct()
+    val primaryTimes get() = customTimes ?: official[courses.firstOrNull()?.campusId] ?: sectionTimes
+    val canRestore get() = (customStart && mondays.isNotEmpty()) ||
+        (customTimes != null && campuses.isNotEmpty() && campuses.all { it in official })
+    fun slots(course: Course) = (customTimes ?: official[course.campusId]
+        ?: if (official.isEmpty()) sectionTimes else fallbackTimes)
+        .filter { it.endSection >= course.startSection && it.startSection <= course.endSection }
     fun weekOf(date: LocalDate): Int? {
+        if (mondays.isNotEmpty() && !customStart) return mondays.entries.firstOrNull {
+            date >= it.value && date < it.value.plusDays(7)
+        }?.key
         if (start == null || date < start) return null
-        return (ChronoUnit.DAYS.between(start, date) / 7).toInt() + 1
+        return ((ChronoUnit.DAYS.between(start, date) / 7).toInt() + 1).takeIf { it <= lastWeek }
     }
 
     fun date(week: Int, dayOfWeek: Int): LocalDate? =
-        start?.plusWeeks(week - 1L)?.plusDays(dayOfWeek - 1L)
+        (if (customStart) null else mondays[week] )?.plusDays(dayOfWeek - 1L)
+            ?: start?.plusWeeks(week - 1L)?.plusDays(dayOfWeek - 1L)
 
     private fun row(section: Int) = sectionTimes.indexOfFirst { section in it.startSection..it.endSection }
         .also { require(it >= 0) { "节次超出作息范围" } }
@@ -52,7 +71,7 @@ data class Timetable(
         if (start == null) return null
         var best: Upcoming? = null
         for (course in courses) {
-            val time = sectionTimes[row(course.startSection)].start
+            val time = slots(course).first().start
             for (week in course.weeks) {
                 val at = requireNotNull(date(week, course.dayOfWeek)).atTime(time)
                 if (at > now && (best == null || at < best.at)) best = Upcoming(course, at)
@@ -73,8 +92,7 @@ data class Timetable(
                         index != otherIndex && course.startSection <= other.endSection &&
                             course.endSection >= other.startSection
                     }
-                    val ongoing = today && (first..last).any {
-                        val block = sectionTimes[it]
+                    val ongoing = today && slots(course).any { block ->
                         time >= block.start && time < block.end
                     }
                     Entry(index, course, first, last, conflict, ongoing)

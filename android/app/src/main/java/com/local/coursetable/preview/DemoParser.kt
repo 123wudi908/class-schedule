@@ -159,7 +159,8 @@ internal fun parseSchedule(
             val sections = row.sections { warnings.add("第 " + (i + 1) + " 行节次不一致，已采用 oldjc") }
             for (range in sections) {
                 require(range.last <= blocks.last().endSection) { "节次超出作息范围" }
-                val course = Course(name, row.text("xm"), row.text("cdmc"), day, range.first, range.last, emptyList())
+                val course = Course(name, row.text("xm"), row.text("cdmc"), day, range.first, range.last,
+                    emptyList(), row.text("xqh_id", true), row.text("xqmc"), row.optString("jxbsftkbj") == "1")
                 val key = MergeKey(course, row.text("jxbmc"), row.text("kch", true))
                 merged.getOrPut(key) { sortedSetOf() }.addAll(weeks)
             }
