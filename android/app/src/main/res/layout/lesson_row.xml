@@ -1,0 +1,2 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lesson_row" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="14sp" android:textColor="#24334C" android:maxLines="1" android:ellipsize="end" android:gravity="center_vertical" android:minHeight="29dp"/>

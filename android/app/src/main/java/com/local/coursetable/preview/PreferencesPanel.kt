@@ -129,6 +129,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             Text("更新于 ${state.updated} · " + if (state.signedIn) "已登录" else "离线查看",
                                 color = muted, fontSize = 12.sp)
                         }
+                        ReminderSettings()
                         UpdateLine()
                         HorizontalDivider(color = hairline)
                         if (state.signedIn || table != null) {

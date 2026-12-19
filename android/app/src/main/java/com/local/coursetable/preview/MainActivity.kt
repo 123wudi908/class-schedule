@@ -48,8 +48,15 @@ internal fun weekday(day: Int) = "周" + "一二三四五六日"[day - 1]
 class MainActivity : ComponentActivity() {
     private val model by viewModels<ScheduleViewModel>()
 
+    private var target by mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        target = intent.getStringExtra("lesson")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) target = intent.getStringExtra("lesson")
         setContent {
             val appearance by model.appearance.collectAsStateWithLifecycle()
             val dark = appearance.theme == 2 || (appearance.theme == 0 && androidx.compose.foundation.isSystemInDarkTheme())
@@ -89,7 +96,7 @@ class MainActivity : ComponentActivity() {
                                 TextButton(onClick = model::preferences) { Text("设置") }
                             }
                             else -> key(state.term) {
-                                Schedule(state.table!!, state, model)
+                                Schedule(state.table!!, state, model, target) { target = null }
                             }
                         }
                         SchoolPanel(state, model)
@@ -102,12 +109,23 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleViewModel) {
+private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleViewModel, target: String?, consumed: () -> Unit) {
     val select = model::selectWeek
     val week = state.week
     val error = state.error
     var picker by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable(week) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(target, week, state.busy) {
+        if (target != null && !state.busy) {
+            val day = runCatching { LocalDate.parse(target.substringBefore('/')) }.getOrNull()
+            val item = day?.let { table.lessons(it).firstOrNull { l -> l.key == target } }
+            if (item != null && item.week != week) select(item.week)
+            else {
+                chosen = item?.index
+                consumed()
+            }
+        }
+    }
     val entries = remember(table, week) { table.entries(week) }
     val current = table.currentWeek
     var menu by remember { mutableStateOf(false) }

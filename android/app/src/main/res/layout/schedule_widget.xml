@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel" android:orientation="vertical" android:background="@drawable/widget_panel"
+    android:paddingHorizontal="16dp" android:paddingLeft="16dp" android:paddingRight="16dp"
+    android:paddingTop="10dp" android:paddingBottom="8dp" android:gravity="center_vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextView android:id="@+id/headline" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="13sp" android:textColor="#345EE8" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" android:text="课表查询"/>
+    <TextView android:id="@+id/subject" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="20sp" android:textColor="#15223D" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" android:layout_marginTop="3dp"/>
+    <TextView android:id="@+id/location" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="14sp" android:textColor="#576883" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
+    <LinearLayout android:id="@+id/day_list" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:layout_marginTop="6dp" />
+</LinearLayout>

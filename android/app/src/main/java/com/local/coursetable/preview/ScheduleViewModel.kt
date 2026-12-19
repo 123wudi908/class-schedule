@@ -92,6 +92,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
         viewModelScope.launch {
             try {
                 block()
+                LessonReceiver.refresh(getApplication<Application>())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -232,6 +233,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 // A new sign-in must never inherit the previous account's preview.
                 if (old.term != null) {
                     withContext(Dispatchers.IO) { dao.hide() }
+                    LessonReceiver.refresh(getApplication<Application>())
                     cached = null
                     mutable.value = ScheduleState()
                 }
