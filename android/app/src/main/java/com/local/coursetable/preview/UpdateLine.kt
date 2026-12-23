@@ -59,7 +59,7 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
     }
     if (automatic == null) SettingLine("检查更新", status.ifBlank { "v$current" }, enabled = !busy) {
         run("正在检查…") {
-            val latest = checkGithub()
+            val latest = checkUpdate()
             when {
                 latest == null -> status = "暂无安卓版本"
                 !latest.newerThan(current, BuildConfig.VERSION_CODE) -> status = "已是最新版本"
@@ -131,7 +131,7 @@ private fun StartupUpdate() {
         val date = schoolNow().toLocalDate().toString()
         if (!prefs.getBoolean("autoUpdate", true) || prefs.getString("checked", "") == date) return@LaunchedEffect
         try {
-            val latest = checkGithub() ?: return@LaunchedEffect
+            val latest = checkUpdate() ?: return@LaunchedEffect
             if (latest.newerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) release = latest
             else prefs.edit().putString("checked",date).apply()
         } catch (e: CancellationException) { throw e }

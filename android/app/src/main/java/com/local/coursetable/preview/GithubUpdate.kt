@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -14,6 +16,7 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
+private const val mirror = "https://update.livien.cn/android/"
 private const val repo = "123wudi908/class-schedule"
 private const val releases = "https://github.com/$repo/releases/download/"
 private val apkName = Regex("""course-table-(\d+\.\d+\.\d+)(?:-(\d+))?\.apk""")
@@ -33,7 +36,20 @@ internal data class ApkRelease(val version: String, val code: Int?, val url: Str
     }
 }
 
-internal fun androidRelease(list: JSONArray): ApkRelease? {
+internal fun mirrorRelease(json: JSONObject): ApkRelease {
+    val version = json.getString("versionName")
+    val code = json.get("versionCode").toString().toInt()
+    val size = json.get("size").toString().toLong()
+    val digest = json.getString("sha256")
+    val url = json.getString("url")
+    val name = "course-table-$version-$code.apk"
+    require(code > 0 && size in 1..100_000_000L && digest.matches(Regex("[a-fA-F0-9]{64}")))
+    require(apkName.matches(name) && version.split('.').all { it.toIntOrNull() != null })
+    require(url == mirror + name)
+    return ApkRelease(version, code, url, size, digest, json.optString("notes").trim())
+}
+
+internal fun androidRelease(list: JSONArray, target: ApkRelease? = null): ApkRelease? {
     var best: ApkRelease? = null
     for (i in 0 until list.length()) {
         val release = list.getJSONObject(i)
@@ -53,6 +69,11 @@ internal fun androidRelease(list: JSONArray): ApkRelease? {
             val candidate = ApkRelease(version, match.groupValues[2].toIntOrNull(), url, size,
                 asset.optString("digest").removePrefix("sha256:"),
                 if (release.isNull("body")) "" else release.optString("body").trim())
+            if (target != null) {
+                if (candidate.version != target.version || candidate.code != target.code ||
+                    candidate.size != target.size) continue
+                return target.copy(url = candidate.url)
+            }
             val current = best
             if (current == null || if (candidate.code != null && current.code != null)
                     candidate.code > current.code else candidate.copy(code = null).newerThan(current.version, 0))
@@ -64,12 +85,14 @@ internal fun androidRelease(list: JSONArray): ApkRelease? {
 
 private suspend fun transfer(source: String, sink: OutputStream, limit: Long): String {
     var url = URL(source)
+    val allowedHosts = if (source.startsWith(mirror)) setOf("update.livien.cn") else hosts
     repeat(5) {
         currentCoroutineContext().ensureActive()
-        require(url.protocol == "https" && url.host in hosts && url.userInfo == null && url.port == -1)
+        require(url.protocol == "https" && url.host in allowedHosts && url.userInfo == null && url.port == -1)
         val connection = url.openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
+            connection.useCaches = false
             connection.connectTimeout = 10000
             connection.readTimeout = 20000
             connection.setRequestProperty("User-Agent", "CourseTable-Android")
@@ -99,16 +122,43 @@ private suspend fun transfer(source: String, sink: OutputStream, limit: Long): S
     error("redirect")
 }
 
-internal suspend fun checkGithub() = withContext(Dispatchers.IO) {
+internal suspend fun <T> withGithubFallback(primary: suspend () -> T, fallback: suspend () -> T): T =
+    try {
+        primary()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        fallback()
+    }
+
+internal suspend fun checkUpdate(): ApkRelease? = withContext(Dispatchers.IO) {
+    withGithubFallback({
+        val out = ByteArrayOutputStream()
+        transfer(mirror + "latest.json", out, 64_000)
+        mirrorRelease(JSONObject(out.toString("UTF-8")))
+    }, { checkGithub() })
+}
+
+private suspend fun checkGithub(target: ApkRelease? = null): ApkRelease? {
     val out = ByteArrayOutputStream()
     transfer("https://api.github.com/repos/$repo/releases?per_page=100", out, 5_000_000)
-    androidRelease(JSONArray(out.toString("UTF-8")))
+    return androidRelease(JSONArray(out.toString("UTF-8")), target)
 }
 
 internal class InvalidApk : Exception()
 
-@Suppress("DEPRECATION")
 internal suspend fun downloadUpdate(context: Context, release: ApkRelease) = withContext(Dispatchers.IO) {
+    if (release.url.startsWith(mirror)) {
+        withGithubFallback({ downloadVerified(context, release) }, {
+            val alternative = checkGithub(release) ?: throw InvalidApk()
+            downloadVerified(context, alternative)
+        })
+    } else downloadVerified(context, release)
+}
+
+@Suppress("DEPRECATION")
+private suspend fun downloadVerified(context: Context, release: ApkRelease): File {
     val dir = File(context.cacheDir, "updates").apply { mkdirs() }
     val file = File.createTempFile("update-", ".apk", dir)
     try {
@@ -122,7 +172,7 @@ internal suspend fun downloadUpdate(context: Context, release: ApkRelease) = wit
         if (apk.packageName != context.packageName || apk.versionName != release.version ||
             apk.versionCode <= installed.versionCode || (release.code != null && apk.versionCode != release.code) ||
             signatures.isNullOrEmpty() || signatures.toSet() != installed.signatures?.toSet()) throw InvalidApk()
-        file
+        return file
     } catch (e: Exception) {
         file.delete()
         throw e

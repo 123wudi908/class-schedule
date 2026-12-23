@@ -1,6 +1,6 @@
 # 安卓课表查询
 
-采用 Kotlin、Jetpack Compose、Material 3 和 Room，最低 Android 7.0（API 24）。当前版本 2.6.1（1024209），构建流程见[构建与复验](../docs/构建与复验.md)。
+采用 Kotlin、Jetpack Compose、Material 3 和 Room，最低 Android 7.0（API 24）。当前版本 2.6.2（1024210），构建流程见[构建与复验](../docs/构建与复验.md)。
 
 ## 2.6.0 本地提醒
 
@@ -38,6 +38,10 @@
 ## 检查更新
 
 每次发版更新 `app/src/main/res/raw/release_notes.txt`，首行写版本号，后面按优化、修复说明变化。发布到 GitHub 时用同一份内容作为 Release 正文。正式版在下载前显示对应发布正文。升级后首次打开可离线查看本次说明，之后在设置的「关于 → 本次更新」回看。
+
+手动和自动检查优先读取 https://update.livien.cn/android/latest.json，连接失败或清单无效时查询 GitHub Releases。国内下载失败或校验未通过时，仅重试相同版本、构建号和大小的 GitHub 正式包，并沿用清单中的 SHA-256。安装前核对包名、版本和签名。
+
+发版时先上传 GitHub 正式包，再把同一 APK 放到站点的 android 目录，最后替换 latest.json。清单包含 versionName、versionCode、size（字节）、sha256、url（本站 APK 的 HTTPS 直链）和 notes。有效清单会直接用于版本判断，记得同步更新。
 
 默认启动检查，每天一次，可关闭。也可在设置里点「检查更新」。发现新版后点「下载并安装」，按系统提示确认。
 

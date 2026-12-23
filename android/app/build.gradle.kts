@@ -21,8 +21,8 @@ android {
         buildConfigField("boolean", "PHONE_TRIAL", trial.toString())
         minSdk = 24
         targetSdk = 35
-        versionCode = 1024209
-        versionName = "2.6.1"
+        versionCode = 1024210
+        versionName = "2.6.2"
         val notes = providers.fileContents(layout.projectDirectory.file("src/main/res/raw/release_notes.txt")).asText.get()
         require(notes.startsWith("v$versionName\n") || notes.startsWith("v$versionName\r\n")) {
             "请同步更新 release_notes.txt 的版本及公告"
