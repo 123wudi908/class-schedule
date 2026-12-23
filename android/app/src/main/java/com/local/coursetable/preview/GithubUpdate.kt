@@ -83,7 +83,19 @@ internal fun androidRelease(list: JSONArray, target: ApkRelease? = null): ApkRel
     return best
 }
 
-private suspend fun transfer(source: String, sink: OutputStream, limit: Long): String {
+internal sealed interface DownloadStage {
+    data object Connecting : DownloadStage
+    data object Switching : DownloadStage
+    data class Receiving(val bytes: Long, val total: Long) : DownloadStage {
+        val percent get() = (bytes * 100 / total).toInt()
+    }
+    data object Verifying : DownloadStage
+}
+
+private suspend fun transfer(
+    source: String, sink: OutputStream, limit: Long,
+    progress: (suspend (DownloadStage) -> Unit)? = null
+): String {
     var url = URL(source)
     val allowedHosts = if (source.startsWith(mirror)) setOf("update.livien.cn") else hosts
     repeat(5) {
@@ -101,6 +113,7 @@ private suspend fun transfer(source: String, sink: OutputStream, limit: Long): S
                 200 -> {
                     val digest = MessageDigest.getInstance("SHA-256")
                     var total = 0L
+                    var lastPercent = -1
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(32768)
                         while (true) {
@@ -111,6 +124,13 @@ private suspend fun transfer(source: String, sink: OutputStream, limit: Long): S
                             require(total <= limit)
                             sink.write(buffer, 0, n)
                             digest.update(buffer, 0, n)
+                            if (progress != null && n > 0) {
+                                val stage = DownloadStage.Receiving(total, limit)
+                                if (stage.percent != lastPercent) {
+                                    progress(stage)
+                                    lastPercent = stage.percent
+                                }
+                            }
                         }
                     }
                     return digest.digest().joinToString("") { "%02x".format(it) }
@@ -148,21 +168,31 @@ private suspend fun checkGithub(target: ApkRelease? = null): ApkRelease? {
 
 internal class InvalidApk : Exception()
 
-internal suspend fun downloadUpdate(context: Context, release: ApkRelease) = withContext(Dispatchers.IO) {
+internal suspend fun downloadUpdate(
+    context: Context, release: ApkRelease, onProgress: (DownloadStage) -> Unit
+) = withContext(Dispatchers.IO) {
+    val report: suspend (DownloadStage) -> Unit = { stage ->
+        withContext(Dispatchers.Main) { onProgress(stage) }
+    }
     if (release.url.startsWith(mirror)) {
-        withGithubFallback({ downloadVerified(context, release) }, {
+        withGithubFallback({ downloadVerified(context, release, report) }, {
+            report(DownloadStage.Switching)
             val alternative = checkGithub(release) ?: throw InvalidApk()
-            downloadVerified(context, alternative)
+            downloadVerified(context, alternative, report)
         })
-    } else downloadVerified(context, release)
+    } else downloadVerified(context, release, report)
 }
 
 @Suppress("DEPRECATION")
-private suspend fun downloadVerified(context: Context, release: ApkRelease): File {
+private suspend fun downloadVerified(
+    context: Context, release: ApkRelease, report: suspend (DownloadStage) -> Unit
+): File {
+    report(DownloadStage.Connecting)
     val dir = File(context.cacheDir, "updates").apply { mkdirs() }
     val file = File.createTempFile("update-", ".apk", dir)
     try {
-        val hash = file.outputStream().use { transfer(release.url, it, release.size) }
+        val hash = file.outputStream().use { transfer(release.url, it, release.size, report) }
+        report(DownloadStage.Verifying)
         if (file.length() != release.size || (release.digest.isNotBlank() && release.digest != "null" &&
                 !hash.equals(release.digest, true))) throw InvalidApk()
         val pm = context.packageManager

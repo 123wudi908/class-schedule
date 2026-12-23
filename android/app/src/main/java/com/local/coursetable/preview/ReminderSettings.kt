@@ -20,7 +20,24 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
-internal fun ReminderSettings(daily:Boolean, setDaily:(Boolean)->Unit) {
+internal fun SyncSettings(daily: Boolean, setDaily: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val prefs = context.options()
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text("每日自动刷新",Modifier.weight(1f))
+        Switch(daily, setDaily)
+    }
+    var background by remember { mutableStateOf(prefs.getBoolean("background", false)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("后台同步课表 · 约每 6 小时", Modifier.weight(1f), fontSize = 15.sp)
+        Switch(background, { background = context.configureSync(it) })
+    }
+    CalendarSetting()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReminderSettings() {
     val context = LocalContext.current
     val prefs = context.options()
     var pending by rememberSaveable { mutableStateOf("") }
@@ -45,18 +62,6 @@ internal fun ReminderSettings(daily:Boolean, setDaily:(Boolean)->Unit) {
     fun settings(action: String) {
         runCatching { context.startActivity(Intent(action, Uri.parse("package:" + context.packageName))) }
     }
-    Text("同步管理", color=muted, fontSize=13.sp)
-    Row(verticalAlignment=Alignment.CenterVertically) {
-        Text("每日自动刷新",Modifier.weight(1f))
-        Switch(daily, setDaily)
-    }
-    var background by remember { mutableStateOf(prefs.getBoolean("background", false)) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("后台同步课表 · 约每 6 小时", Modifier.weight(1f), fontSize = 15.sp)
-        Switch(background, { background = context.configureSync(it) })
-    }
-    CalendarSetting()
-    Text("通知与桌面", color = muted, fontSize = 13.sp)
     key(revision) {
         for ((id, label) in listOf("pinned" to "通知栏课表", "alerts" to "上课提醒",
             "exams" to "考前 60 分钟提醒", "changes" to "课表变更提醒")) {
@@ -69,15 +74,16 @@ internal fun ReminderSettings(daily:Boolean, setDaily:(Boolean)->Unit) {
                     } else save(id, on)
                 })
             }
-        }
-        if (prefs.getBoolean("alerts", false)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                for (n in listOf(5, 10, 15, 30)) {
-                    FilterChip(prefs.getInt("lead", 10) == n, {
-                        prefs.edit().putInt("lead", n).apply()
-                        revision++
-                        LessonReceiver.refresh(context)
-                    }, { Text("$n 分钟") })
+            if (id == "alerts" && prefs.getBoolean("alerts", false)) {
+                Text("提前提醒", color = muted, fontSize = 13.sp)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    for (n in listOf(5, 10, 15, 30)) {
+                        FilterChip(prefs.getInt("lead", 10) == n, {
+                            prefs.edit().putInt("lead", n).apply()
+                            revision++
+                            LessonReceiver.refresh(context)
+                        }, { Text("$n 分钟") })
+                    }
                 }
             }
         }

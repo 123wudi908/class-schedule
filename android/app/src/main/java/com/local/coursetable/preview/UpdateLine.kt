@@ -6,9 +6,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material3.*
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
@@ -27,6 +27,7 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
     var release by remember { mutableStateOf<ApkRelease?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf<DownloadStage?>(null) }
     var ready by remember { mutableStateOf<File?>(null) }
     val current = BuildConfig.VERSION_NAME
     LaunchedEffect(automatic) { if (automatic != null) release=automatic }
@@ -52,9 +53,9 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
         scope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
-            catch (_: InvalidApk) { status = "安装包或签名不匹配"; release = null }
+            catch (_: InvalidApk) { status = "安装包校验失败，请重试" }
             catch (_: Exception) { status = "连接失败，点击重试" }
-            finally { busy = false }
+            finally { stage = null; busy = false }
         }
     }
     if (automatic == null) SettingLine("检查更新", status.ifBlank { "v$current" }, enabled = !busy) {
@@ -72,17 +73,20 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
         AlertDialog(onDismissRequest = { if (!busy) close() }, containerColor = paper,
             title = { Text("发现新版本 v" + latest.version) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("当前 v$current  ·  " + "%.1f MB".format(latest.size / 1e6), color = muted)
-                    Text(latest.notes.ifBlank { "本次发布未提供更新说明。" })
-                    if (status.isNotBlank()) Text(status, color = accent)
+                    Text(latest.notes.ifBlank { "本次发布未提供更新说明。" },
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+                    val active = stage
+                    if (active != null) DownloadFeedback(active)
+                    else if (status.isNotBlank()) Text(status, color = accent)
                 }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { close() }) { Text("稍后") } },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
-                    run("正在下载…") {
-                        val file = ready?.takeIf { it.exists() } ?: downloadUpdate(context, latest)
+                    run("正在准备安装…") {
+                        val file = ready?.takeIf { it.exists() } ?: downloadUpdate(context, latest) { stage = it }
                         ready = file
                         if (allowed()) install(file)
                         else {
@@ -91,7 +95,7 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
                                 Uri.parse("package:" + context.packageName)))
                         }
                     }
-                }) { Text(if (ready == null) "下载并安装" else "安装") }
+                }) { Text(if (busy) "处理中…" else if (ready == null) "下载并安装" else "安装") }
             })
     }
 }
@@ -141,4 +145,32 @@ private fun StartupUpdate() {
         prefs.edit().putString("checked",schoolNow().toLocalDate().toString()).apply()
         release=null
     } }
+}
+
+@Composable
+private fun DownloadFeedback(stage: DownloadStage) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (stage is DownloadStage.Receiving) {
+            // AndroidX LinearProgressIndicatorSample: animate only the indicator, never the byte count.
+            val progress = animateFloatAsState(
+                targetValue = stage.bytes.toFloat() / stage.total,
+                animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+                label = "apkDownload"
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("下载中 ${stage.percent}%", color = accent, style = MaterialTheme.typography.labelLarge)
+                Text("%.1f / %.1f MB".format(stage.bytes / 1e6, stage.total / 1e6),
+                    color = muted, style = MaterialTheme.typography.labelLarge)
+            }
+            LinearProgressIndicator(progress = { progress.value },
+                modifier = Modifier.fillMaxWidth(), color = accent)
+        } else {
+            Text(when (stage) {
+                DownloadStage.Connecting -> "正在连接下载服务器…"
+                DownloadStage.Switching -> "正在切换到 GitHub…"
+                else -> "正在校验安装包…"
+            }, color = accent)
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent)
+        }
+    }
 }

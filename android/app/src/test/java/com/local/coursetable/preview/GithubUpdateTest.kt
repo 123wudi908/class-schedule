@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GithubUpdateTest {
+    @Test fun progressUsesReceivedBytesAndOnlyFinishesAtFullSize() {
+        val size = 7_045_020L
+        assertEquals(0, DownloadStage.Receiving(0, size).percent)
+        assertEquals(50, DownloadStage.Receiving(size / 2, size).percent)
+        assertEquals(99, DownloadStage.Receiving(size - 1, size).percent)
+        assertEquals(100, DownloadStage.Receiving(size, size).percent)
+    }
+
     private val name = "course-table-2.6.1-1024209.apk"
     private fun manifest() = JSONObject().put("versionName", "2.6.1").put("versionCode", 1024209)
         .put("size", 120).put("sha256", "ab".repeat(32)).put("notes", "更新")
