@@ -26,6 +26,15 @@ class ExtrasTest {
         assertEquals(listOf(1,2,4),parseWeekInput("1-2,4",4))
         assertTrue(parseWeekInput("1-31",30).isEmpty())
     }
+    @Test fun roomChangeAndAvailableHours() {
+        val changed=table.copy(courses=listOf(c.copy(room="102")))
+        assertTrue(changed.changeDetails(table).single().contains("101 → 102"))
+        assertTrue(changed.changeDetails(changed).isEmpty())
+        assertTrue(table.freeTimeDetails(1,1).contains("第 3–12 节"))
+        val cached=changed.copy(changes=changed.changeDetails(table),changesAt="2026-12-23 09:00")
+        assertEquals(cached.changesAt,SavedTerm("fake",2026,3,cached.encode(),"",0).read().changesAt)
+    }
+
     @Test fun adjustments() {
         val model = adjustmentRows("""<script>var modelList = eval([{"yjc":"1","yxqj":"2","ycdmc":"甲","xjc":"5-6","xxqj":"3","xcdmc":"乙","tkyy":"场地调整"}]);</script>""")
         assertTrue(model.single().contains("周三  5-6节  乙"))

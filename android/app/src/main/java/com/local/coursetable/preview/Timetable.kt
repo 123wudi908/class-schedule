@@ -43,7 +43,7 @@ data class Timetable(
     val syncedAt: String = "",
     val syncNote: String = "",
     val changes: List<String> = emptyList(), val exams: List<Exam> = emptyList(),
-    val examsUpdated: String = ""
+    val examsUpdated: String = "", val changesAt: String = ""
 ) {
     val currentWeek: Int? get() = weekOf(now.toLocalDate())
 

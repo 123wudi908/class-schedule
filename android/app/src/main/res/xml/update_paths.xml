@@ -1,3 +1,4 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="apk" path="updates/" />
+    <cache-path name="week" path="shared-weeks/" />
 </paths>

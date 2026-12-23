@@ -12,10 +12,17 @@ android {
     androidResources { localeFilters += listOf("zh-rCN", "zh-rHK", "zh-rTW") }
     defaultConfig {
         applicationId = "com.local.coursetable.preview"
+        val trial = providers.gradleProperty("phoneTrial").orNull == "true"
+        if (trial) applicationIdSuffix = ".trial"
+        val suffix = if (trial) " · 测试" else ""
+        manifestPlaceholders["appLabel"] = "课表查询$suffix"
+        manifestPlaceholders["nextLabel"] = "下一节课$suffix"
+        manifestPlaceholders["todayLabel"] = "今日课表$suffix"
+        buildConfigField("boolean", "PHONE_TRIAL", trial.toString())
         minSdk = 24
         targetSdk = 35
-        versionCode = 1024207
-        versionName = "2.5.0"
+        versionCode = 1024208
+        versionName = "2.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -35,6 +42,7 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.10.1")

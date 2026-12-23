@@ -276,7 +276,9 @@ internal fun CourseDialog(table: Timetable, week: Int, entry: Entry, signedIn: B
                 else TextButton(onClick={ adjustments(course) }) { Text("查看调课详情") }
             }
             if (course.campus.isNotBlank()) Field("校区", course.campus)
-            Field("教室", course.room.ifBlank { "待定" })
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Field("教室", course.room.ifBlank { "待定" })
+            }
             Field("教师", course.teacher.ifBlank { "待定" })
             HorizontalDivider(color = hairline)
             Field("节次", "第 ${course.startSection}–${course.endSection} 节")

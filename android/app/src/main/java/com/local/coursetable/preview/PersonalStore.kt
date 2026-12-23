@@ -37,7 +37,7 @@ internal data class SavedTerm(
             obj.optJSONArray("changes")?.let { List(it.length(), it::getString) }.orEmpty(),
             obj.optJSONArray("exams")?.let { list ->
                 List(list.length()) { i -> list.getJSONArray(i).let { Exam(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) } }
-            }.orEmpty(), obj.optString("examsUpdated"))
+            }.orEmpty(), obj.optString("examsUpdated"), obj.optString("changesAt"))
     }
 }
 
@@ -56,7 +56,7 @@ internal fun Timetable.encode(): String {
     return JSONObject().put("start", start?.toString().orEmpty()).put("rows", rows)
         .put("mondays", dates).put("official", slots).put("customStart", customStart)
         .put("customTimes", customTimes?.let(::encodeTimes)).put("syncedAt", syncedAt).put("syncNote", syncNote)
-        .put("changes", JSONArray(changes)).put("examsUpdated", examsUpdated)
+        .put("changes", JSONArray(changes)).put("changesAt", changesAt).put("examsUpdated", examsUpdated)
         .put("exams", JSONArray().apply { exams.forEach { put(JSONArray(listOf(it.name,it.time,it.room,it.note))) } })
         .put("times", encodeTimes(sectionTimes)).put("warnings", JSONArray(warnings)).toString()
 }

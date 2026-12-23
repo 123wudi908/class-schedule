@@ -82,7 +82,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                         TextButton(onClick = { values = fields(blocks) }) { Text("撤销编辑") }
                     }
                     else -> {
-                        Text("外观", color = muted, fontSize = 13.sp)
+                        Text("课表显示", color = muted, fontSize = 13.sp)
                         Row(Modifier.fillMaxWidth().background(soft, RoundedCornerShape(15.dp)).padding(4.dp)) {
                             listOf("跟随系统", "浅色", "深色").forEachIndexed { index, label ->
                                 val selected = appearance.theme == index
@@ -99,17 +99,8 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             Text("课程卡片显示教师", Modifier.weight(1f), fontSize = 15.sp)
                             Switch(appearance.teachers, { model.appearance(appearance.copy(teachers = it)) })
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("每日自动更新", Modifier.weight(1f), fontSize = 15.sp)
-                            Switch(daily, model::setDaily)
-                        }
                         if (table != null) {
-                            Text("我的课表", color = muted, fontSize = 13.sp)
                             Column(Modifier.fillMaxWidth().background(soft, RoundedCornerShape(18.dp))) {
-                                state.saved.forEach { term ->
-                                    SettingLine(term.label, if (term == state.term) "当前" else "切换",
-                                        enabled = term != state.term) { model.switchTo(term) }
-                                }
                                 val names = table.courses.map { it.campus.ifBlank { it.campusId } }
                                     .filter { it.isNotBlank() }.distinct().joinToString("、")
                                 SettingLine("校区", names.ifBlank { "未识别" }, false) {}
@@ -129,14 +120,26 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             Text("更新于 ${state.updated} · " + if (state.signedIn) "已登录" else "离线查看",
                                 color = muted, fontSize = 12.sp)
                         }
-                        ReminderSettings()
-                        CalendarSetting()
-                        UpdateLine()
-                        HorizontalDivider(color = hairline)
+                        ReminderSettings(daily, model::setDaily)
+                        HorizontalDivider(color=hairline)
+                        Text("账号与数据",color=muted,fontSize=13.sp)
                         if (state.signedIn || table != null) {
                             SettingLine("退出登录并隐藏课表", "") { model.logout() }
                         }
                         TextButton(onClick = { screen = "清除本地数据" }) { Text("清除本地数据", color = danger) }
+                        HorizontalDivider(color=hairline)
+                        Text("关于",color=muted,fontSize=13.sp)
+                        if (BuildConfig.PHONE_TRIAL) {
+                            Text("v${BuildConfig.VERSION_NAME} · 独立测试版",color=muted)
+                        } else {
+                        UpdateLine()
+                        val prefs = androidx.compose.ui.platform.LocalContext.current.options()
+                        var auto by remember { mutableStateOf(prefs.getBoolean("autoUpdate",true)) }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("启动时检查更新", Modifier.weight(1f), fontSize=15.sp)
+                            Switch(auto, { auto=it; prefs.edit().putBoolean("autoUpdate",it).apply() })
+                        }
+                        }
                     }
                 }
             }

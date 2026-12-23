@@ -28,6 +28,34 @@ internal fun Timetable.compareWith(prior: Timetable?): List<String> {
     return before.map { "原  $it" } + added.map { "新  $it" }
 }
 
+// Only pair unambiguous matches. For multiple possible matches retain the original rows.
+internal fun Timetable.changeDetails(prior: Timetable?): List<String> {
+    if (prior == null) return emptyList()
+    val before = prior.courses.filterNot { it.personal }.toMutableList()
+    val added = courses.filterNot { it.personal }.filterNot { course ->
+        val i = before.indexOfFirst { it.description() == course.description() }
+        if (i >= 0) before.removeAt(i)
+        i >= 0
+    }.toMutableList()
+    val result = mutableListOf<String>()
+    for (old in before) {
+        val new = added.singleOrNull { it.name == old.name && it.teacher == old.teacher }
+        if (new == null || before.count { it.name == old.name && it.teacher == old.teacher } != 1) {
+            result.add("原  " + old.description())
+            continue
+        }
+        added.remove(new)
+        fun Course.whenText() = weekday(dayOfWeek) + " $startSection–$endSection 节 · " + weekText(weeks)
+        fun Course.whereText() = listOf(campus,room).filter { it.isNotBlank() }.joinToString(" ").ifEmpty { "待定" }
+        val differences = mutableListOf(old.name)
+        if (old.whenText() != new.whenText()) differences.add("时间  ${old.whenText()} → ${new.whenText()}")
+        else differences.add(old.whenText())
+        if (old.whereText() != new.whereText()) differences.add("地点  ${old.whereText()} → ${new.whereText()}")
+        result.add(differences.joinToString("\n"))
+    }
+    return result + added.map { "新  " + it.description() }
+}
+
 internal fun Context.changesNotice(table: Timetable) {
     val manager = getSystemService(NotificationManager::class.java)
     if (!options().getBoolean("changes", false) || table.changes.isEmpty() || !manager.areNotificationsEnabled()) return
@@ -90,7 +118,7 @@ class SyncJob : JobService() {
                 current.owner == old.owner && current.year == old.year && current.code == old.code &&
                 secret.contentEquals(current.encrypted) && dao.find(old.owner,old.year,old.code) == old) {
                 dao.put(old.copy(payload=table.encode(), updated=schoolNow().toLocalDate().toString(), attempted=0))
-                changesNotice(table)
+                if (table.compareWith(previous).isNotEmpty()) changesNotice(table)
                 LessonReceiver.refresh(application)
             }
         }

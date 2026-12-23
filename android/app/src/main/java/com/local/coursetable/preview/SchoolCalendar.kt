@@ -89,10 +89,13 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
     }
     if (table.campuses.isEmpty() || table.campuses.any { it !in official }) notes.add("部分作息未同步")
     val custom = requestedStart != null || prior?.customStart == true
+    val differences = table.changeDetails(prior)
+    val stamp = schoolNow().toString().replace('T',' ')
     val enriched = table.copy(mondays = calendar, official = official,
-        courses = table.courses + extras, changes = table.compareWith(prior),
+        courses = table.courses + extras, changes = differences.ifEmpty { prior?.changes.orEmpty() },
+        changesAt = if (differences.isNotEmpty()) stamp else prior?.changesAt.orEmpty(),
         exams = prior?.exams.orEmpty(), examsUpdated = prior?.examsUpdated.orEmpty(),
-        syncedAt = schoolNow().toString().replace('T',' '), syncNote = notes.distinct().joinToString(" · "))
+        syncedAt = stamp, syncNote = notes.distinct().joinToString(" · "))
         .withSettings(custom, requestedStart ?: prior?.start, prior?.customTimes)
     return PersonalSchedule(result.owner, term, enriched)
 }

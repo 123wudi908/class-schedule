@@ -1,6 +1,10 @@
 package com.local.coursetable.preview
 
 import android.os.Bundle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -111,7 +115,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         SchoolPanel(state, model)
-                        StartupUpdate()
+                        if (!BuildConfig.PHONE_TRIAL) StartupUpdate()
                     }
                     }
                 }
@@ -126,14 +130,15 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
     val week = state.week
     val error = state.error
     var picker by rememberSaveable { mutableStateOf(false) }
-    var chosen by rememberSaveable(week) { mutableStateOf<Int?>(null) }
+    var chosen by remember(week) { mutableStateOf<Course?>(null) }
+    var preview by remember { mutableStateOf<Lesson?>(null) }
     LaunchedEffect(target, week, state.busy) {
         if (target != null && !state.busy) {
             val day = runCatching { LocalDate.parse(target.substringBefore('/')) }.getOrNull()
             val item = day?.let { table.lessons(it).firstOrNull { l -> l.key == target } }
             if (item != null && item.week != week) select(item.week)
             else {
-                chosen = item?.index
+                chosen = item?.course
                 consumed()
             }
         }
@@ -142,7 +147,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
     val current = table.currentWeek
     var menu by remember { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf("") }
-    if (tool == "导出课表图片") ExportWeek(table, week) { tool="" }
+    if (tool == "导出课表") ExportWeek(table, week) { tool="" }
     else if (tool.isNotBlank()) ToolsSheet(tool, state, model) { tool = "" }
     val last = table.lastWeek
     val firstDate = table.date(week, 1)
@@ -186,20 +191,32 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                         for (i in -1..1) drawCircle(color, 2.dp.toPx(), center + Offset(i * 7.dp.toPx(), 0f))
                     }
                 }
-                DropdownMenu(menu, { menu = false }, containerColor = paper, shape = RoundedCornerShape(18.dp)) {
-                    Text(state.term?.label.orEmpty(), color = muted, fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                    HorizontalDivider(color = hairline)
-                    if (state.signedIn) DropdownMenuItem(text = { Text("刷新课表") }, onClick = {
-                        menu = false
-                        state.term?.let { model.query(it, null) }
-                    })
-                    DropdownMenuItem(text = { Text(if (state.signedIn) "学期设置" else "微信登录") },
-                        onClick = { menu = false; model.openSchool() })
-                    for (name in listOf("考试安排", "课表变更", "自定义课程", "空闲时间", "导出课表图片")) {
-                        DropdownMenuItem(text = { Text(name) }, onClick = { menu=false; tool=name })
+                DropdownMenu(menu, { menu = false }, containerColor = paper, shape = RoundedCornerShape(16.dp),
+                    shadowElevation = 4.dp) {
+                    Column(Modifier.padding(horizontal=16.dp, vertical=8.dp)) {
+                        Text(state.term?.label.orEmpty(), fontSize=14.sp, fontWeight=FontWeight.Medium)
+                        Text((if (state.signedIn) "已登录" else "离线查看") +
+                            state.updated.takeIf { it.isNotBlank() }?.let { " · " + it.drop(5) + " 更新" }.orEmpty(),
+                            color=muted, fontSize=12.sp)
                     }
-                    DropdownMenuItem(text = { Text("设置") }, onClick = { menu = false; model.preferences() })
+                    HorizontalDivider(color=hairline)
+                    @Composable fun item(label: String, icon: ImageVector, action: () -> Unit = { tool=label }) {
+                        DropdownMenuItem(text={ Text(label, fontSize=15.sp) },
+                            leadingIcon={Icon(icon,null,Modifier.size(20.dp),tint=muted)},
+                            trailingIcon={if (label=="课表变更" && model.unread(table)) Text("新", color=accent)},
+                            onClick={menu=false; action()})
+                    }
+                    if (state.signedIn) item("刷新课表", Icons.Default.Refresh) { state.term?.let { model.query(it,null) } }
+                    else item("微信登录", Icons.Default.Person) { model.openSchool() }
+                    item("学期管理", Icons.Default.DateRange)
+                    HorizontalDivider(color=hairline)
+                    item("考试安排", Icons.AutoMirrored.Filled.List)
+                    item("课表变更", Icons.Default.Notifications) { model.markChangesRead(); tool="课表变更" }
+                    item("自定义课程", Icons.Default.Add)
+                    item("空闲时间", Icons.Default.Search)
+                    HorizontalDivider(color=hairline)
+                    item("导出课表", Icons.Default.Share)
+                    item("设置", Icons.Default.Settings) { model.preferences() }
                 }
             }
         }
@@ -207,8 +224,8 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
         state.suggested?.takeIf { state.signedIn }?.let { term ->
             TextButton(onClick = { model.query(term, null) }) { Text("切换到教务当前学期 · " + term.label) }
         }
-        NextLine(table)
-        WeekGrid(table, week, entries) { chosen = it.index }
+        NextLine(table) { preview = it }
+        WeekGrid(table, week, entries) { chosen = it.course }
     }
     if (picker) {
         AlertDialog(
@@ -246,7 +263,12 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
             }
         )
     }
-    entries.firstOrNull { it.index == chosen }?.let {
+    preview?.let { lesson ->
+        table.entries(lesson.week).firstOrNull { it.course == lesson.course }?.let {
+            CourseDialog(table, lesson.week, it, state.signedIn, { c -> preview=null; model.adjustments(c) }) { preview=null }
+        }
+    }
+    entries.firstOrNull { it.course == chosen }?.let {
         CourseDialog(table, week, it, state.signedIn, { c -> chosen = null; model.adjustments(c) }) { chosen = null }
     }
 }
@@ -259,11 +281,12 @@ private fun WeekArrow(glyph: String, label: String, enabled: Boolean, action: ()
 }
 
 @Composable
-private fun NextLine(table: Timetable) {
-    val next = remember(table) { table.status() }
+private fun NextLine(table: Timetable, onClick: (Lesson) -> Unit) {
+    val (next, lesson) = remember(table) { table.displayStatus() }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
             .background(soft, RoundedCornerShape(14.dp))
+            .clickable(enabled=lesson!=null) { lesson?.let(onClick) }
             .padding(horizontal = 12.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -277,7 +300,7 @@ private fun NextLine(table: Timetable) {
         }
         Text(next.label, color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         Text(next.content, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (next.time.isNotEmpty()) Text(next.time, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

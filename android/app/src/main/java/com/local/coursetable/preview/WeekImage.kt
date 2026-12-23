@@ -1,5 +1,14 @@
 package com.local.coursetable.preview
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.core.content.FileProvider
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -17,11 +26,30 @@ import java.io.OutputStream
 internal fun ExportWeek(table: Timetable, week: Int, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var image by remember { mutableStateOf<File?>(null) }
+    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(week) {
+        try {
+            val (file,thumb) = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir,"shared-weeks").apply { mkdirs() }
+                dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis()-86400000 }?.forEach { it.delete() }
+                val file=File.createTempFile("week-$week-", ".png", dir)
+                file.outputStream().use { table.drawWeek(week,it) }
+                file to BitmapFactory.decodeFile(file.path,BitmapFactory.Options().apply { inSampleSize=4 })
+            }
+            image=file
+            preview=thumb
+        } catch(e: CancellationException) { throw e }
+        catch(_: Exception) { failed=true }
+    }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openOutputStream(uri)).use { table.drawWeek(week,it) }
+                    requireNotNull(context.contentResolver.openOutputStream(uri)).use { out ->
+                        requireNotNull(image).inputStream().use { it.copyTo(out) }
+                    }
                 }
                 "已保存第 $week 周课表"
             } catch (e: CancellationException) { throw e }
@@ -31,9 +59,25 @@ internal fun ExportWeek(table: Timetable, week: Int, close: () -> Unit) {
         }
     }
     AlertDialog(onDismissRequest=close,containerColor=paper,title={Text("导出第 $week 周")},
-        text={Text("图片包含课程名称、时间和教室。")},
-        confirmButton={TextButton(onClick={ save.launch("课表-第${week}周.png") }) {Text("保存 PNG")}},
-        dismissButton={TextButton(onClick=close) {Text("取消")}})
+        text={
+            preview?.let { Image(it.asImageBitmap(),"课表预览", Modifier.fillMaxWidth().heightIn(max=320.dp)) }
+                ?: Text(if(failed) "图片生成失败，请重试" else "正在生成预览…")
+        },
+        confirmButton={TextButton(enabled=image!=null,onClick={ save.launch("课表-第${week}周.png") }) {Text("保存图片")}},
+        dismissButton={
+            Row {
+                TextButton(onClick=close) { Text("取消") }
+                TextButton(enabled=image!=null,onClick={
+                    runCatching {
+                        val uri=FileProvider.getUriForFile(context,context.packageName+".updates",requireNotNull(image))
+                        val intent=Intent(Intent.ACTION_SEND).setType("image/png")
+                            .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(intent,"分享课表"))
+                        close()
+                    }.onFailure { Toast.makeText(context,"暂时无法分享",Toast.LENGTH_SHORT).show() }
+                }) {Text("分享图片")}
+            }
+        })
 }
 
 private fun Timetable.drawWeek(week: Int, out: OutputStream) {

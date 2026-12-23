@@ -136,10 +136,18 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             if (row != null && row.payload != old.payload && cached === old && !mutable.value.busy) {
                 val table = runCatching { row.read() }.getOrNull() ?: return@launch
                 cached = row
-                mutable.value = mutable.value.copy(table=table, updated=table.syncedAt, week=table.currentWeek ?: 1)
+                mutable.value = mutable.value.copy(table=table, updated=table.syncedAt, week=mutable.value.week.coerceIn(1,table.lastWeek))
             }
         }
     }
+
+    fun markChangesRead() {
+        val table = mutable.value.table ?: return
+        if (table.changes.isNotEmpty()) prefs.edit().putString("changesRead", changeKey(table)).apply()
+    }
+
+    private fun changeKey(table: Timetable) = "${owner?.hashCode()}/${mutable.value.term}/${table.changesAt}/${table.changes.hashCode()}"
+    fun unread(table: Timetable) = table.changes.isNotEmpty() && prefs.getString("changesRead", null) != changeKey(table)
 
     fun preferences() {
         if (mutable.value.busy) return
@@ -330,7 +338,8 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 row to encrypted
             }
             restoreRow(row)
-            getApplication<Application>().changesNotice(result.table)
+            if (old.term == term && old.table != null && result.table.compareWith(old.table).isNotEmpty())
+                getApplication<Application>().changesNotice(result.table)
             val unchanged = old.term == term && old.table?.start == result.table.start
             mutable.value = mutable.value.copy(
                 week = if (unchanged && old.week <= result.table.lastWeek) old.week else mutable.value.week,
