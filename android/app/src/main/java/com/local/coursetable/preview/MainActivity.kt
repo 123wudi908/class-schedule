@@ -15,7 +15,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 internal val accent @Composable get() = MaterialTheme.colorScheme.primary
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         SchoolPanel(state, model)
-                        if (!BuildConfig.PHONE_TRIAL) StartupUpdate()
+                        UpdateNotices(ready = !state.busy && state.dialog == null)
                     }
                     }
                 }
@@ -155,17 +157,6 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
         else "${firstDate.shortDate()} – ${firstDate.plusDays(6).shortDate()}"
     Column(
         Modifier.widthIn(max = 1100.dp).fillMaxSize().padding(horizontal = 6.dp)
-            .pointerInput(week) {
-                var drag = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = {
-                        val threshold = 52.dp.toPx()
-                        if (drag > threshold) select(week - 1)
-                        if (drag < -threshold) select(week + 1)
-                    }
-                ) { _, delta -> drag += delta }
-            }
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 9.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -213,7 +204,6 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                     item("考试安排", Icons.AutoMirrored.Filled.List)
                     item("课表变更", Icons.Default.Notifications) { model.markChangesRead(); tool="课表变更" }
                     item("自定义课程", Icons.Default.Add)
-                    item("空闲时间", Icons.Default.Search)
                     HorizontalDivider(color=hairline)
                     item("导出课表", Icons.Default.Share)
                     item("设置", Icons.Default.Settings) { model.preferences() }
@@ -225,7 +215,33 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
             TextButton(onClick = { model.query(term, null) }) { Text("切换到教务当前学期 · " + term.label) }
         }
         NextLine(table) { preview = it }
-        WeekGrid(table, week, entries) { chosen = it.course }
+        val pager = rememberPagerState(initialPage = week - 1) { last }
+        // External jumps (today, date selector, notification) and swipes share one week.
+        LaunchedEffect(week, last, state.busy) {
+            if (state.busy) return@LaunchedEffect
+            val page = (week - 1).coerceIn(0, last - 1)
+            if (pager.currentPage != page) {
+                // A touch can interrupt the animation without cancelling the page observer.
+                launch {
+                    if (kotlin.math.abs(page - pager.currentPage) == 1)
+                        pager.animateScrollToPage(page, animationSpec = tween(230))
+                    else pager.scrollToPage(page)
+                }.join()
+            }
+            snapshotFlow { if (pager.isScrollInProgress) null else pager.settledPage }.collect { settled ->
+                if (settled != null && settled + 1 != week) select(settled + 1)
+            }
+        }
+        HorizontalPager(
+            state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
+            pageSpacing = 8.dp, userScrollEnabled = !state.busy
+        ) { page ->
+            val pageWeek = page + 1
+            val items = remember(table, pageWeek) { table.entries(pageWeek) }
+            WeekGrid(table, pageWeek, items) {
+                if (pageWeek == week && !pager.isScrollInProgress) chosen = it.course
+            }
+        }
     }
     if (picker) {
         AlertDialog(

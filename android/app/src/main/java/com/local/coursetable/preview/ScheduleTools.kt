@@ -23,24 +23,11 @@ internal fun Exam.countdown(table: Timetable): String {
     }
 }
 
-internal fun Timetable.freeTimes(week: Int, day: Int): String {
-    val busy = courses.filter { week in it.weeks && it.dayOfWeek == day }
-    val free = (1..12).filter { n -> busy.none { n in it.startSection..it.endSection } }
-    if (free.isEmpty()) return "全天有课"
-    if (free.size == 12) return "全天无课"
-    val groups = mutableListOf<IntRange>()
-    for (n in free) {
-        if (groups.lastOrNull()?.last == n-1) groups.add(groups.removeAt(groups.lastIndex).first..n)
-        else groups.add(n..n)
-    }
-    return groups.joinToString("、") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" } + " 节"
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ToolsSheet(title: String, state: ScheduleState, model: ScheduleViewModel, close: () -> Unit) {
     val table = state.table ?: return
-    var week by rememberSaveable(state.week) { mutableIntStateOf(state.week) }
+    val week = state.week
     ModalBottomSheet(onDismissRequest = close, containerColor = paper,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(20.dp),
@@ -77,21 +64,6 @@ internal fun ToolsSheet(title: String, state: ScheduleState, model: ScheduleView
                     Text("最近变更 · ${table.changesAt.ifBlank { state.updated }}", color=muted)
                     if (table.changes.isEmpty()) Text("暂无课表变更")
                     table.changes.forEach { Text(it, color=if (it.startsWith("新")) accent else muted) }
-                }
-                "空闲时间" -> {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        TextButton(enabled=week>1,onClick={week--}) { Text("上一周") }
-                        TextButton(onClick={week=state.week}) { Text("第 $week 周") }
-                        TextButton(enabled=week<table.lastWeek,onClick={week++}) { Text("下一周") }
-                    }
-                    for (day in 1..7) {
-                        val date = table.date(week, day)
-                        Row(Modifier.fillMaxWidth()) {
-                            Text(weekday(day) + "  " + date?.shortDate().orEmpty(), Modifier.width(110.dp),
-                                color=if (date == table.now.toLocalDate()) accent else muted)
-                            Text(table.freeTimeDetails(week, day))
-                        }
-                    }
                 }
                 "自定义课程" -> EditCourse(table, week, model, close)
             }
@@ -176,17 +148,6 @@ private fun EditCourse(table: Timetable, week: Int, model: ScheduleViewModel, cl
     var deleting by remember { mutableStateOf(false) }
     if (original!=null) TextButton(onClick={ if (deleting) { model.editPersonal(index,null); close() } else deleting=true }) {
         Text(if(deleting) "确认删除" else "删除课程",color=danger)
-    }
-}
-
-internal fun Timetable.freeTimeDetails(week:Int, day:Int):String {
-    val summary=freeTimes(week,day)
-    if (!summary.endsWith(" 节")) return summary
-    return summary.removeSuffix(" 节").split("、").joinToString("\n") { range ->
-        val parts=range.split("–")
-        val start=primaryTimes.firstOrNull { it.startSection==parts.first().toInt() }
-        val end=primaryTimes.firstOrNull { it.endSection==parts.last().toInt() }
-        if (start==null || end==null) "第 $range 节" else "${start.start}–${end.end}  ·  第 $range 节"
     }
 }
 

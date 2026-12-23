@@ -18,19 +18,16 @@ class ExtrasTest {
         val restored = SavedTerm("fake",2026,3,combined.encode(),"",0).read()
         assertEquals(combined,restored.copy(now=combined.now))
     }
-    @Test fun changesAndFreeTime() {
+    @Test fun changesAndWeekInput() {
         assertTrue(table.compareWith(table.copy(courses=listOf(c,c.copy(personal=true)))).isEmpty())
         assertEquals(2,table.copy(courses=listOf(c.copy(room="102"))).compareWith(table).size)
-        assertEquals("3–12 节",table.freeTimes(1,1))
-        assertEquals("全天无课",table.freeTimes(2,1))
         assertEquals(listOf(1,2,4),parseWeekInput("1-2,4",4))
         assertTrue(parseWeekInput("1-31",30).isEmpty())
     }
-    @Test fun roomChangeAndAvailableHours() {
+    @Test fun roomChangeAndTimestamp() {
         val changed=table.copy(courses=listOf(c.copy(room="102")))
         assertTrue(changed.changeDetails(table).single().contains("101 → 102"))
         assertTrue(changed.changeDetails(changed).isEmpty())
-        assertTrue(table.freeTimeDetails(1,1).contains("第 3–12 节"))
         val cached=changed.copy(changes=changed.changeDetails(table),changesAt="2026-12-23 09:00")
         assertEquals(cached.changesAt,SavedTerm("fake",2026,3,cached.encode(),"",0).read().changesAt)
     }

@@ -59,6 +59,33 @@ class CalendarTest {
         assertNull(server(true).enrich(data, null).table.start)
     }
 
+    @Test fun extraWeeksDoNotEraseCalendar() = runBlocking {
+        val extra = data.table.courses.first().copy(personal=true, weeks=listOf(22))
+        val saved = server().enrich(data, data.table.copy(courses=listOf(extra))).table
+        assertEquals(start, saved.start)
+        assertEquals(17, saved.weekOf(LocalDate.parse("2026-12-23")))
+        assertNull(saved.date(22,1))
+        assertTrue(saved.entries(22).isNotEmpty())
+        assertNull(saved.copy(now=start.plusWeeks(21).atStartOfDay()).nextCourse())
+    }
+
+    @Test fun weeklyHtmlRequiresSameTerm() = runBlocking {
+        val net = object : Transport {
+            override fun authenticated() = true
+            override suspend fun request(url:String, referer:String?, form:String?):Reply {
+                val body = if (url.contains("Index.html")) """
+                    <select id=xnm><option selected value=2026>2026</select>
+                    <select id=xqm><option selected value=3>1</select>
+                    <select id=zs><option value="1">1(2026-08-31至2026-09-06)</option></select>
+                """ else "[]"
+                return Reply(body.toByteArray())
+            }
+        }
+        assertEquals(start,net.enrich(data,null).table.start)
+        val other = PersonalSchedule(data.owner,Term(2025,12),data.table)
+        assertNull(net.enrich(other,null).table.start)
+    }
+
     @Test fun rejectInvalidResponses() {
         assertTrue(runCatching { teachingWeeks(weeks.replace("08-31", "09-01")) }.isFailure)
         assertTrue(runCatching { schoolSlots(times.replace("09:10", "08:55")) }.isFailure)

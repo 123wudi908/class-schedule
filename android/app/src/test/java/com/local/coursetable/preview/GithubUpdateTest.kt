@@ -19,6 +19,15 @@ class GithubUpdateTest {
         assertFalse(apk.newerThan("2.10.0", 1))
     }
 
+    @Test fun notesBelongToSelectedAndroidVersion() {
+        val body = "新增\n支持滑动切周\n\n修复\n校历识别"
+        val list = JSONArray().put(item("course-table-2.6.1-1024209.apk").put("body",body))
+            .put(item("course-table-2.6.2-1024210.apk").put("body","测试").put("prerelease",true))
+            .put(item("course-table-2.5.0-1024207.apk").put("body","旧版"))
+        assertEquals(body, androidRelease(list)?.notes)
+        assertEquals("", androidRelease(JSONArray().put(item("course-table-3.0.0.apk")))?.notes)
+    }
+
     @Test fun compareBuildNumber() {
         val apk = checkNotNull(androidRelease(JSONArray().put(item("course-table-2.1.0-1024205.apk"))))
         assertTrue(apk.newerThan("2.1.0", 1024204))

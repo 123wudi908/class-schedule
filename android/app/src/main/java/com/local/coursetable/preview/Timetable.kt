@@ -47,7 +47,9 @@ data class Timetable(
 ) {
     val currentWeek: Int? get() = weekOf(now.toLocalDate())
 
-    val lastWeek: Int get() = mondays.keys.maxOrNull() ?: 30
+    val lastWeek: Int get() = mondays.keys.maxOrNull()?.let { last ->
+        maxOf(last, courses.maxOfOrNull { it.weeks.maxOrNull() ?: 0 } ?: 0)
+    } ?: 30
     val campuses get() = courses.map { it.campusId }.distinct()
     val primaryTimes get() = customTimes ?: official[courses.firstOrNull()?.campusId] ?: sectionTimes
     val canRestore get() = (customStart && mondays.isNotEmpty()) ||
@@ -64,8 +66,8 @@ data class Timetable(
     }
 
     fun date(week: Int, dayOfWeek: Int): LocalDate? =
-        (if (customStart) null else mondays[week] )?.plusDays(dayOfWeek - 1L)
-            ?: start?.plusWeeks(week - 1L)?.plusDays(dayOfWeek - 1L)
+        if (!customStart && mondays.isNotEmpty()) mondays[week]?.plusDays(dayOfWeek - 1L)
+        else start?.plusWeeks(week - 1L)?.plusDays(dayOfWeek - 1L)
 
     private fun row(section: Int) = sectionTimes.indexOfFirst { section in it.startSection..it.endSection }
         .also { require(it >= 0) { "节次超出作息范围" } }
@@ -76,7 +78,7 @@ data class Timetable(
         for (course in courses) {
             val time = slots(course).first().start
             for (week in course.weeks) {
-                val at = requireNotNull(date(week, course.dayOfWeek)).atTime(time)
+                val at = date(week, course.dayOfWeek)?.atTime(time) ?: continue
                 if (at > now && (best == null || at < best.at)) best = Upcoming(course, at)
             }
         }

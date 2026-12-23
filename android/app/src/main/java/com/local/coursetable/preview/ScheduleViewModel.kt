@@ -278,7 +278,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
             network.withLock { withContext(Dispatchers.IO) { block() } }
         } ?: throw SchoolError("教务请求超时，请重试")
 
-    fun query(term: Term, start: LocalDate?, automatic: Boolean = false, known: TermOptions? = null) {
+    fun query(term: Term, start: LocalDate?, automatic: Boolean = false, known: TermOptions? = null, resetDate: Boolean = false) {
         val http = session ?: return
         val old = mutable.value
         if (old.busy || (term != old.term && old.options?.contains(term) != true) ||
@@ -305,7 +305,7 @@ internal class ScheduleViewModel(application: Application) : AndroidViewModel(ap
                 throw SchoolError("已收到课表，本地缓存读取失败")
             }
             val result = network.withLock {
-                withContext(Dispatchers.IO) { http.enrich(fetched, previous, start) }
+                withContext(Dispatchers.IO) { http.enrich(fetched, if (resetDate) previous?.copy(customStart=false) else previous, start) }
             }
             val table = result.table
             if (fetched.table.needsEmptyConfirmation(previous?.courses?.any { !it.personal } == true ||

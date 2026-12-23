@@ -7,6 +7,7 @@ import java.time.LocalDateTime
 private const val ENTRY = "$JW/sso/jziotlogin"
 private const val INDEX = "$JW/xtgl/index_initMenu.html"
 internal const val PAGE = "$JW/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N253508&layout=default"
+internal const val WEEK_PAGE = "$JW/kbcx/xskbcxZccx_cxXskbcxIndex.html?gnmkdm=N2154&layout=default"
 private const val TABLE = "$JW/kbcx/xskbcx_cxXsgrkb.html"
 private val ssoEndpoints = setOf(ENTRY, INDEX, "$JW/ticketlogin", "$JW/xtgl/login_slogin.html", "$CAS/login")
 private val loginForm = Regex("""(?i)统一身份认证登录|login_slogin|(?:type|id)\s*=\s*['"]?(?:password|casLoginForm|loginForm)\b""")
@@ -56,7 +57,7 @@ internal fun parseTerms(html: String): TermOptions {
         }
         when (tag.groupValues[1].lowercase()) {
             "/select" -> field = null
-            "select" -> field = listOf(attrs["id"], attrs["name"]).firstOrNull { it == "xnm" || it == "xqm" }
+            "select" -> field = listOf(attrs["id"], attrs["name"]).firstOrNull { it.equals("xnm",true) || it.equals("xqm",true) }?.lowercase()
             "option" -> {
                 val key = field ?: continue
                 val value = attrs["value"]?.toIntOrNull() ?: continue
@@ -74,8 +75,8 @@ internal fun parseTerms(html: String): TermOptions {
         checkPage(html)
         throw SchoolError("教务系统未提供可用学期")
     }
-    val year = selected["xnm"]?.singleOrNull()
-    val code = selected["xqm"]?.singleOrNull()
+    val year = selected["xnm"]?.distinct()?.singleOrNull()
+    val code = selected["xqm"]?.distinct()?.singleOrNull()
     return TermOptions(years.toList(), codes.toList(), if (year != null && code != null) Term(year, code) else null)
 }
 
@@ -86,7 +87,16 @@ internal fun Reply.academicBody(): String {
 
 internal suspend fun Transport.terms(): TermOptions {
     enter()
-    return parseTerms(request(PAGE, "$INDEX?jsdm=xs").academicBody())
+    val ref = "$INDEX?jsdm=xs"
+    val primary = try {
+        parseTerms(request(PAGE, ref).academicBody())
+    } catch (e: SchoolError) {
+        if (e.expired || e.hint != "教务系统未提供可用学期") throw e
+        return parseTerms(request(WEEK_PAGE, ref).academicBody())
+    }
+    if (primary.marked != null) return primary
+    val secondary = optional { parseTerms(request(WEEK_PAGE, ref).academicBody()) }
+    return primary.copy(marked = secondary?.marked?.takeIf(primary::contains))
 }
 
 internal class PersonalSchedule(val owner: String, val term: Term, val table: Timetable)

@@ -21,7 +21,7 @@ private val hosts = setOf("github.com", "api.github.com", "release-assets.github
     "objects.githubusercontent.com", "github-releases.githubusercontent.com")
 
 internal data class ApkRelease(val version: String, val code: Int?, val url: String,
-    val size: Long, val digest: String) {
+    val size: Long, val digest: String, val notes: String = "") {
     fun newerThan(installed: String, installedCode: Int): Boolean {
         if (code != null) return code > installedCode
         val old = installed.split(".").map { it.toIntOrNull() ?: 0 }
@@ -51,7 +51,8 @@ internal fun androidRelease(list: JSONArray): ApkRelease? {
             val version = match.groupValues[1]
             if (version.split('.').any { it.toIntOrNull() == null }) continue
             val candidate = ApkRelease(version, match.groupValues[2].toIntOrNull(), url, size,
-                asset.optString("digest").removePrefix("sha256:"))
+                asset.optString("digest").removePrefix("sha256:"),
+                if (release.isNull("body")) "" else release.optString("body").trim())
             val current = best
             if (current == null || if (candidate.code != null && current.code != null)
                     candidate.code > current.code else candidate.copy(code = null).newerThan(current.version, 0))

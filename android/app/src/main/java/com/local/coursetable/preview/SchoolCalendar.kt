@@ -18,8 +18,8 @@ internal fun teachingWeeks(body: String): Map<Int, LocalDate> {
     val result = sortedMapOf<Int, LocalDate>()
     for (i in 0 until rows.length()) {
         val row = rows.getJSONObject(i)
-        val week = row.get("zs").toString().toInt()
-        val range = row.getString("rq").split('/')
+        val week = row.get("zs").toString().trim().toInt()
+        val range = row.getString("rq").split('/').map { it.trim() }
         val start = LocalDate.parse(range.first())
         require(range.size == 2 && start.dayOfWeek == DayOfWeek.MONDAY &&
             LocalDate.parse(range.last()) == start.plusDays(6))
@@ -53,7 +53,23 @@ internal fun Timetable.withSettings(manual: Boolean, date: LocalDate?, times: Li
         sectionTimes = primary.gridRows())
 }
 
-private suspend fun <T> optional(block: suspend () -> T): T? = try {
+private fun weeklyPageDates(html: String, term: Term): Map<Int, LocalDate> {
+    require(parseTerms(html).marked == term)
+    val select = Regex("""(?is)<select\b[^>]*\s(?:id|name)\s*=\s*["']?zs\b[^>]*>(.*?)</select>""")
+        .find(html)?.groupValues?.get(1) ?: error("未找到教学周")
+    val option = Regex("""(?is)<option\b[^>]*>([^<]*)""")
+    val range = Regex("""(?:第\s*)?(\d{1,2})\s*周?\s*[（(]\s*(\d{4}-\d{2}-\d{2})\s*至\s*(\d{4}-\d{2}-\d{2})\s*[）)]""")
+    val rows = JSONArray()
+    for (match in option.findAll(select)) {
+        val text = match.groupValues[1].trim()
+        if (text.isEmpty() || "请选择" in text) continue
+        val (week, start, end) = requireNotNull(range.matchEntire(text)).destructured
+        rows.put(org.json.JSONObject().put("zs",week).put("rq","$start/$end"))
+    }
+    return teachingWeeks(rows.toString())
+}
+
+internal suspend fun <T> optional(block: suspend () -> T): T? = try {
     withTimeoutOrNull(16000) { block() }
 } catch (e: CancellationException) {
     throw e
@@ -70,14 +86,14 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
     val notes = mutableListOf<String>()
     val extras = prior?.courses.orEmpty().filter { it.personal }
     val latest = optional {
-        val ref = "$JW/kbcx/xskbcxZccx_cxXskbcxIndex.html?gnmkdm=N2154&layout=default"
-        teachingWeeks(request("$JW/kbcx/xskbcxZccx_cxZcByXnxq.html", ref, params).academicBody())
-            .also { dates -> require((table.courses + extras).all { dates.keys.containsAll(it.weeks) }) }
+        teachingWeeks(request("$JW/kbcx/xskbcxZccx_cxZcByXnxq.html", WEEK_PAGE, params).academicBody())
+    } ?: optional {
+        weeklyPageDates(request(WEEK_PAGE, PAGE).academicBody(), term)
     }
-    val calendar = latest ?: prior?.mondays.orEmpty().takeIf { dates ->
-        (table.courses + extras).all { dates.keys.containsAll(it.weeks) }
-    }.orEmpty()
-    if (latest == null) notes.add(if (calendar.isEmpty()) "周次未同步" else "沿用已存周次")
+    val calendar = latest ?: prior?.mondays.orEmpty()
+    if (latest == null) notes.add(if (calendar.isEmpty()) "未获取到校历，请联网刷新课表" else "沿用已存周次")
+    if (calendar.isNotEmpty() && (table.courses + extras).any { !calendar.keys.containsAll(it.weeks) })
+        notes.add("部分课程超出教学周范围，请核对周次")
     val official = prior?.official.orEmpty().toMutableMap()
     for (id in table.campuses.filter { it.isNotBlank() }) {
         val slots = optional {

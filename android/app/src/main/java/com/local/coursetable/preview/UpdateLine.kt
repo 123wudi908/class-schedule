@@ -7,6 +7,12 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -65,7 +71,13 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
         fun close() { release = null; status = ""; ready = null; dismissed() }
         AlertDialog(onDismissRequest = { if (!busy) close() }, containerColor = paper,
             title = { Text("发现新版本 v" + latest.version) },
-            text = { Text(status.ifBlank { "当前 v$current  ·  " + "%.1f MB".format(latest.size / 1e6) }) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("当前 v$current  ·  " + "%.1f MB".format(latest.size / 1e6), color = muted)
+                    Text(latest.notes.ifBlank { "本次发布未提供更新说明。" })
+                    if (status.isNotBlank()) Text(status, color = accent)
+                }
+            },
             dismissButton = { TextButton(enabled = !busy, onClick = { close() }) { Text("稍后") } },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
@@ -85,7 +97,34 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
 }
 
 @Composable
-internal fun StartupUpdate() {
+internal fun InstalledNotes(close: () -> Unit) {
+    val context = LocalContext.current
+    val notes = remember { context.resources.openRawResource(R.raw.release_notes).bufferedReader().use { it.readText().substringAfter('\n').trim() } }
+    AlertDialog(onDismissRequest = close, containerColor = paper,
+        title = { Text("v${BuildConfig.VERSION_NAME} 更新说明") },
+        text = { Text(notes, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = close) { Text("知道了") } })
+}
+
+@Composable
+internal fun UpdateNotices(ready: Boolean) {
+    val context = LocalContext.current
+    val prefs = context.options()
+    var pending by remember {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        mutableStateOf(info.lastUpdateTime > info.firstInstallTime &&
+            prefs.getInt("notesSeen", 0) < BuildConfig.VERSION_CODE)
+    }
+    if (pending) {
+        if (ready) InstalledNotes {
+            prefs.edit().putInt("notesSeen", BuildConfig.VERSION_CODE).apply()
+            pending = false
+        }
+    } else if (!BuildConfig.PHONE_TRIAL) StartupUpdate()
+}
+
+@Composable
+private fun StartupUpdate() {
     val prefs = LocalContext.current.options()
     var release by remember { mutableStateOf<ApkRelease?>(null) }
     LaunchedEffect(Unit) {

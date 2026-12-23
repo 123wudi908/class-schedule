@@ -104,7 +104,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                                 val names = table.courses.map { it.campus.ifBlank { it.campusId } }
                                     .filter { it.isNotBlank() }.distinct().joinToString("、")
                                 SettingLine("校区", names.ifBlank { "未识别" }, false) {}
-                                SettingLine("周次范围", if (table.mondays.isEmpty()) "未同步" else "第 1–${table.lastWeek} 周", false) {}
+                                SettingLine("周次范围", if (table.mondays.isEmpty()) "未同步" else "第 1–${table.mondays.keys.maxOrNull()} 周", false) {}
                                 val source = when {
                                     table.customTimes != null -> "自定义"
                                     table.campuses.isEmpty() || table.campuses.any { it !in table.official } -> "含默认值"
@@ -129,8 +129,11 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                         TextButton(onClick = { screen = "清除本地数据" }) { Text("清除本地数据", color = danger) }
                         HorizontalDivider(color=hairline)
                         Text("关于",color=muted,fontSize=13.sp)
+                        var history by rememberSaveable { mutableStateOf(false) }
+                        SettingLine("本次更新", "v" + BuildConfig.VERSION_NAME) { history = true }
+                        if (history) InstalledNotes { history = false }
                         if (BuildConfig.PHONE_TRIAL) {
-                            Text("v${BuildConfig.VERSION_NAME} · 独立测试版",color=muted)
+                            Text("独立测试版",color=muted)
                         } else {
                         UpdateLine()
                         val prefs = androidx.compose.ui.platform.LocalContext.current.options()

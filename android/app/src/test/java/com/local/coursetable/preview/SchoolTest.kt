@@ -63,6 +63,15 @@ class SchoolTest {
     private fun login(vararg results: String) =
         Fake(mutableListOf("login", page, """<img src="/connect/qrcode/fake">""", "image", *results))
 
+    @Test fun weeklyPageCanConfirmMissingSelection() = runBlocking {
+        val unmarked = options.replace(" selected", " ignored")
+        val net = Fake(mutableListOf("$JW/xtgl/index_initMenu.html", "index", unmarked, options))
+        assertEquals(term, net.terms().marked)
+        val conflict = Fake(mutableListOf("$JW/xtgl/index_initMenu.html", "index",
+            unmarked.replace("2026","2024"), options))
+        assertNull(conflict.terms().marked)
+    }
+
     @Test fun loginAndQuery() = runBlocking {
         val net = login("wx_errcode=408", "wx_errcode=404", authorized, "success",
             "https://ehall.unn.edu.cn/login?ticket=fake", "$CAS/login", "$JW/xtgl/index_initMenu.html", "index", options,

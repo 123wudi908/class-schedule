@@ -21,8 +21,12 @@ android {
         buildConfigField("boolean", "PHONE_TRIAL", trial.toString())
         minSdk = 24
         targetSdk = 35
-        versionCode = 1024208
-        versionName = "2.6.0"
+        versionCode = 1024209
+        versionName = "2.6.1"
+        val notes = providers.fileContents(layout.projectDirectory.file("src/main/res/raw/release_notes.txt")).asText.get()
+        require(notes.startsWith("v$versionName\n") || notes.startsWith("v$versionName\r\n")) {
+            "请同步更新 release_notes.txt 的版本及公告"
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

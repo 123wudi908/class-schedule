@@ -106,7 +106,7 @@ private fun TermSettings(state: ScheduleState, options: TermOptions, model: Sche
                     options.codes, { if (it == 3) "第一学期" else "第二学期" }) { code = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = selected != null, onClick = { picking = true }) {
-                        Text("开学日  " + (date ?: "未设置") + " ▾")
+                        Text("开学日  " + (date ?: "自动获取") + " ▾")
                     }
                     if (date != null) TextButton(onClick = { date = null }) { Text("清除") }
                 }
@@ -122,7 +122,7 @@ private fun TermSettings(state: ScheduleState, options: TermOptions, model: Sche
         },
         dismissButton = { TextButton(onClick = model::dismiss) { Text("关闭") } },
         confirmButton = {
-            Button(enabled = selected != null && valid, onClick = { selected?.let { model.query(it, start.takeIf { start != original }) } }) {
+            Button(enabled = selected != null && valid, onClick = { selected?.let { model.query(it, start.takeIf { start != original }, resetDate = start == null && original != null) } }) {
                 Text("查询课表")
             }
         }
