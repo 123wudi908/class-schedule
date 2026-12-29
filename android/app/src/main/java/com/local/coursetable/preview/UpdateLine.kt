@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -21,16 +23,15 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {}) {
+internal fun UpdateLine(updates: UpdateMonitor, automatic: ApkRelease? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var release by remember { mutableStateOf<ApkRelease?>(null) }
+    var release by remember(automatic) { mutableStateOf(automatic) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<DownloadStage?>(null) }
     var ready by remember { mutableStateOf<File?>(null) }
     val current = BuildConfig.VERSION_NAME
-    LaunchedEffect(automatic) { if (automatic != null) release=automatic }
     fun allowed() = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
     fun install(file: File) {
         try {
@@ -60,7 +61,7 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
     }
     if (automatic == null) SettingLine("检查更新", status.ifBlank { "v$current" }, enabled = !busy) {
         run("正在检查…") {
-            val latest = checkUpdate()
+            val latest = updates.manual()
             when {
                 latest == null -> status = "暂无安卓版本"
                 !latest.newerThan(current, BuildConfig.VERSION_CODE) -> status = "已是最新版本"
@@ -69,7 +70,7 @@ internal fun UpdateLine(automatic: ApkRelease? = null, dismissed: () -> Unit = {
         }
     }
     release?.let { latest ->
-        fun close() { release = null; status = ""; ready = null; dismissed() }
+        fun close() { release = null; status = ""; ready = null; updates.later(latest) }
         AlertDialog(onDismissRequest = { if (!busy) close() }, containerColor = paper,
             title = { Text("发现新版本 v" + latest.version) },
             text = {
@@ -111,7 +112,7 @@ internal fun InstalledNotes(close: () -> Unit) {
 }
 
 @Composable
-internal fun UpdateNotices(ready: Boolean) {
+internal fun UpdateNotices(updates: UpdateMonitor, ready: Boolean) {
     val context = LocalContext.current
     val prefs = context.options()
     var pending by remember {
@@ -124,27 +125,19 @@ internal fun UpdateNotices(ready: Boolean) {
             prefs.edit().putInt("notesSeen", BuildConfig.VERSION_CODE).apply()
             pending = false
         }
-    } else if (!BuildConfig.PHONE_TRIAL) StartupUpdate()
+    } else if (!BuildConfig.PHONE_TRIAL) {
+        val prompt by updates.prompt.collectAsState()
+        prompt?.let {
+            var shown by remember(it.identity) { mutableStateOf(false) }
+            LaunchedEffect(ready) { if (ready) shown = true }
+            if (shown) UpdateLine(updates, it)
+        }
+    }
 }
 
 @Composable
-private fun StartupUpdate() {
-    val prefs = LocalContext.current.options()
-    var release by remember { mutableStateOf<ApkRelease?>(null) }
-    LaunchedEffect(Unit) {
-        val date = schoolNow().toLocalDate().toString()
-        if (!prefs.getBoolean("autoUpdate", true) || prefs.getString("checked", "") == date) return@LaunchedEffect
-        try {
-            val latest = checkUpdate() ?: return@LaunchedEffect
-            if (latest.newerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) release = latest
-            else prefs.edit().putString("checked",date).apply()
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Silent check: manual retry remains available. */ }
-    }
-    release?.let { UpdateLine(it) {
-        prefs.edit().putString("checked",schoolNow().toLocalDate().toString()).apply()
-        release=null
-    } }
+internal fun UpdateBadge(available: Boolean) {
+    if (available) Badge(Modifier.semantics { contentDescription = "有新版本" })
 }
 
 @Composable

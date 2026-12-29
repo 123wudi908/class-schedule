@@ -51,12 +51,40 @@ data class Timetable(
         maxOf(last, courses.maxOfOrNull { it.weeks.maxOrNull() ?: 0 } ?: 0)
     } ?: 30
     val campuses get() = courses.map { it.campusId }.distinct()
-    val primaryTimes get() = customTimes ?: official[courses.firstOrNull()?.campusId] ?: sectionTimes
+    private fun timesFor(id: String?): List<SectionTime> {
+        customTimes?.let { return it }
+        official[id]?.let { return it }
+        // Preserve nonstandard grid data from imported timetables.
+        if (official.isEmpty() && sectionTimes != fallbackTimes &&
+            sectionTimes != offlineTimes(courses.firstOrNull()?.campusId).gridRows()) return sectionTimes
+        return offlineTimes(id)
+    }
+    val primaryTimes get() = timesFor(courses.firstOrNull()?.campusId).let {
+        if (customTimes == null && it == fallbackTimes) it.individualPeriods() else it
+    }
+    val calendarWarning: String? get() = when {
+        courses.isEmpty() -> null
+        start == null -> "未设置开学日，课程提醒和日历同步暂停"
+        !customStart && mondays.isNotEmpty() -> courses.flatMap { it.weeks }.distinct().sorted()
+            .filterNot { it in mondays }.takeIf { it.isNotEmpty() }
+            ?.let { "第${weekText(it)}缺少校历，暂不提醒或写入日历" }
+        else -> null
+    }
+    val timingWarning: String? get() = when {
+        customTimes != null -> null
+        campuses.any { it !in official && it != "3" } -> "部分作息按默认时段估算，请核对上课时间"
+        "3" in campuses && "3" !in official -> "五象校区暂用历史作息，请联网刷新核对"
+        else -> null
+    }
     val canRestore get() = (customStart && mondays.isNotEmpty()) ||
         (customTimes != null && campuses.isNotEmpty() && campuses.all { it in official })
-    fun slots(course: Course) = (customTimes ?: official[course.campusId]
-        ?: if (official.isEmpty()) sectionTimes else fallbackTimes)
-        .filter { it.endSection >= course.startSection && it.startSection <= course.endSection }
+    fun slots(course: Course): List<SectionTime> {
+        val selected = timesFor(course.campusId).filter {
+            it.endSection >= course.startSection && it.startSection <= course.endSection
+        }
+        if (selected.none { it.startSection < course.startSection || it.endSection > course.endSection }) return selected
+        return selected.individualPeriods().filter { it.endSection >= course.startSection && it.startSection <= course.endSection }
+    }
     fun weekOf(date: LocalDate): Int? {
         if (mondays.isNotEmpty() && !customStart) return mondays.entries.firstOrNull {
             date >= it.value && date < it.value.plusDays(7)

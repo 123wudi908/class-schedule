@@ -47,8 +47,29 @@ internal fun List<SectionTime>.gridRows(): List<SectionTime> =
 
 internal val fallbackTimes by lazy { parseTimes(JSONArray(defaultTimes)) }
 
+// Offline reference for campus 3 only. Never store this as a successful school response.
+private val wuxiangFallback by lazy {
+    "08:20 09:00 09:10 09:50 10:10 10:50 11:00 11:40 14:30 15:10 15:20 16:00 16:20 17:00 17:10 17:50 18:40 19:20 19:25 20:05 20:15 20:55 21:00 21:40"
+        .split(" ").chunked(2).mapIndexed { i, pair ->
+            SectionTime(i+1, i+1, java.time.LocalTime.parse(pair[0]), java.time.LocalTime.parse(pair[1]))
+        }
+}
+
+internal fun List<SectionTime>.individualPeriods() = flatMap { block ->
+    val minutes = Duration.between(block.start, block.end).toMinutes()
+    if (block.endSection != block.startSection + 1 || minutes < 2) listOf(block)
+    else {
+        val duration = (minutes - if (minutes >= 60) 10 else 0) / 2
+        listOf(block.copy(endSection = block.startSection, end = block.start.plusMinutes(duration)),
+            block.copy(startSection = block.endSection, start = block.end.minusMinutes(duration)))
+    }
+}
+
+internal fun offlineTimes(campus: String?) = if (campus == "3") wuxiangFallback else fallbackTimes
+
 internal fun Timetable.withSettings(manual: Boolean, date: LocalDate?, times: List<SectionTime>?): Timetable {
-    val primary = times ?: official[courses.firstOrNull()?.campusId] ?: fallbackTimes
+    val campus = courses.firstOrNull()?.campusId
+    val primary = times ?: official[campus] ?: offlineTimes(campus)
     return copy(start = if (manual) date else mondays[1], customStart = manual, customTimes = times,
         sectionTimes = primary.gridRows())
 }
@@ -92,8 +113,6 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
     }
     val calendar = latest ?: prior?.mondays.orEmpty()
     if (latest == null) notes.add(if (calendar.isEmpty()) "未获取到校历，请联网刷新课表" else "沿用已存周次")
-    if (calendar.isNotEmpty() && (table.courses + extras).any { !calendar.keys.containsAll(it.weeks) })
-        notes.add("部分课程超出教学周范围，请核对周次")
     val official = prior?.official.orEmpty().toMutableMap()
     for (id in table.campuses.filter { it.isNotBlank() }) {
         val slots = optional {
@@ -118,24 +137,25 @@ internal suspend fun Transport.enrich(result: PersonalSchedule, prior: Timetable
 
 internal data class CourseStatus(val label: String, val content: String, val time: String = "")
 
-internal fun Timetable.status(): CourseStatus {
+internal fun Timetable.status(): CourseStatus = dayStatus(lessons(now.toLocalDate())).first
+
+internal fun Timetable.dayStatus(today: List<Lesson>): Pair<CourseStatus, Lesson?> {
     val day = now.toLocalDate()
-    val week = currentWeek ?: return CourseStatus("课表", when {
+    if (currentWeek == null) return CourseStatus("课表", when {
         start == null -> "开学日未设置"
         day < start -> "尚未开学"
         else -> "当前不在教学周"
-    })
-    val today = courses.filter { week in it.weeks && it.dayOfWeek == day.dayOfWeek.value }
+    }) to null
     fun minutes(at: java.time.LocalTime) = (Duration.between(now.toLocalTime(), at).seconds + 59) / 60
-    fun Course.info() = name + " · " + room.ifBlank { "待定" }
+    fun Lesson.info() = course.name + " · " + room
     val time = now.toLocalTime()
-    val periods = today.flatMap { c -> slots(c).map { c to it } }
+    val periods = today.sortedBy { it.index }.flatMap { c -> c.slots.map { c to it } }
     periods.firstOrNull { (_, p) -> time >= p.start && time < p.end }?.let { (course, p) ->
-        return CourseStatus("进行中", course.info(), "${minutes(p.end)} 分钟下课")
+        return CourseStatus("进行中", course.info(), "${minutes(p.end)} 分钟下课") to course
     }
     val next = periods.filter { it.second.start > time }.minByOrNull { it.second.start }
-        ?: return CourseStatus("今天", if (today.isEmpty()) "今日无课" else "今日课程已结束")
+        ?: return CourseStatus("今天", if (today.isEmpty()) "今日无课" else "今日课程已结束") to null
     val at = next.second.start
     val rest = periods.any { it.second.end <= time && Duration.between(it.second.end, at).toMinutes() in 1..30 }
-    return CourseStatus(if (rest) "课间休息" else "下一节", next.first.info(), "$at · ${minutes(at)} 分钟后")
+    return CourseStatus(if (rest) "课间休息" else "下一节", next.first.info(), "$at · ${minutes(at)} 分钟后") to next.first
 }

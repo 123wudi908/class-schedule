@@ -30,7 +30,7 @@ internal fun CalendarSetting() {
     fun toggle(on: Boolean) {
         enabled = on
         context.options().edit().putBoolean("calendar", on).apply()
-        LessonReceiver.refresh(context)
+        LessonReceiver.refresh(context, rebuildCalendar = on)
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (context.canSync()) toggle(true) else calendarStatus.value = "未获得日历权限"
@@ -40,6 +40,12 @@ internal fun CalendarSetting() {
         Switch(enabled, { if (it) confirm=true else toggle(false) })
     }
     if (enabled || status.isNotBlank()) Text(status.ifBlank { "同步当前学期的课程" },color=muted,fontSize=13.sp)
+    if (enabled) TextButton(onClick = {
+        if (context.canSync()) {
+            calendarStatus.value = "正在重新同步…"
+            LessonReceiver.refresh(context, rebuildCalendar = true)
+        } else launcher.launch(permissions)
+    }) { Text("重新同步系统日历") }
     if (confirm) AlertDialog(onDismissRequest={confirm=false},containerColor=paper,
         title={Text("同步至系统日历")},
         text={Text("将当前学期写入独立的本地日历「课表查询」。切换学期时替换应用写入的课程，关闭同步或退出登录时清除。")},
@@ -50,7 +56,10 @@ internal fun CalendarSetting() {
         dismissButton={TextButton(onClick={confirm=false}) {Text("取消")}})
 }
 
-internal fun Context.syncCalendar(row: SavedTerm?, table: Timetable?) {
+internal fun calendarNeedsWrite(old: String?, key: String?, force: Boolean) =
+    key != old || (force && key != null)
+
+internal fun Context.syncCalendar(row: SavedTerm?, table: Timetable?, force: Boolean = false) {
     val prefs = options()
     val enabled = prefs.getBoolean("calendar",false)
     val old = prefs.getString("calendarKey",null)
@@ -60,10 +69,10 @@ internal fun Context.syncCalendar(row: SavedTerm?, table: Timetable?) {
         return
     }
     val write = enabled && row != null && table?.start != null
-    val key = if (write) listOf(row!!.owner,row.year,row.code,table!!.start,table.courses,
+    val key = if (write) listOf("periods-v2", row!!.owner,row.year,row.code,table!!.start,table.courses,
         table.sectionTimes,table.customStart,table.mondays,table.official,table.customTimes).hashCode().toString() else null
-    if (key == old) {
-        calendarStatus.value = if (key != null) "已同步到「课表查询」" else if (enabled) "等待课表与开学日" else ""
+    if (!calendarNeedsWrite(old, key, force)) {
+        calendarStatus.value = if (key != null) table?.calendarWarning ?: "已同步到「课表查询」" else if (enabled) "等待课表与开学日" else ""
         return
     }
     val account = packageName
@@ -106,7 +115,11 @@ internal fun Context.syncCalendar(row: SavedTerm?, table: Timetable?) {
             provider.applyBatch(CalendarContract.AUTHORITY,ops)
         }
         prefs.edit().putString("calendarKey",key).apply()
-        calendarStatus.value = if (write) "已同步到「课表查询」" else if (enabled) "等待课表与开学日" else ""
+        calendarStatus.value = when {
+            write -> table?.calendarWarning ?: "已同步到「课表查询」"
+            enabled -> "等待课表与开学日"
+            else -> ""
+        }
     } catch (_: Exception) {
         calendarStatus.value = "系统日历同步失败，请检查权限和本地日历支持"
     }

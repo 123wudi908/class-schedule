@@ -50,6 +50,7 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
     val appearance by model.appearance.collectAsState()
     var screen by rememberSaveable { mutableStateOf("设置") }
     var expanded by rememberSaveable { mutableStateOf("") }
+    val update by model.updates.latest.collectAsState()
     val daily by model.daily.collectAsState()
     val table = state.table
     fun back() { screen = "设置" }
@@ -133,7 +134,8 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                                 }
                                 if (table.canRestore)
                                     TextButton(onClick = model::restoreOfficial) { Text("恢复教务数据") }
-                                if (table.syncNote.isNotBlank()) Text(table.syncNote, color = danger, fontSize = 13.sp)
+                                listOfNotNull(table.calendarWarning, table.timingWarning, table.syncNote.takeIf { it.isNotBlank() })
+                                    .forEach { Text(it, color = danger, fontSize = 13.sp) }
                                 if (state.signedIn) TextButton(onClick = { state.term?.let { model.query(it, null) } }) { Text("立即同步") }
                                 Text("更新于 ${state.updated} · " + if (state.signedIn) "已登录" else "离线查看",
                                     color = muted, fontSize = 12.sp)
@@ -147,19 +149,19 @@ internal fun PreferencesPanel(state: ScheduleState, model: ScheduleViewModel) {
                             }
                             TextButton(onClick = { screen = "清除本地数据" }) { Text("清除本地数据", color = danger) }
                         }
-                        SettingsGroup("关于与更新", expanded, selectGroup, "v" + BuildConfig.VERSION_NAME) {
+                        SettingsGroup("关于与更新", expanded, selectGroup, update?.let { "新版 v${it.version}" } ?: "v" + BuildConfig.VERSION_NAME) {
                             var history by rememberSaveable { mutableStateOf(false) }
                             SettingLine("本次更新", "v" + BuildConfig.VERSION_NAME) { history = true }
                             if (history) InstalledNotes { history = false }
                             if (BuildConfig.PHONE_TRIAL) {
                                 Text("独立测试版",color=muted)
                             } else {
-                                UpdateLine()
+                                UpdateLine(model.updates)
                                 val prefs = androidx.compose.ui.platform.LocalContext.current.options()
                                 var auto by remember { mutableStateOf(prefs.getBoolean("autoUpdate",true)) }
                                 Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Text("启动时检查更新", Modifier.weight(1f), fontSize=15.sp)
-                                    Switch(auto, { auto=it; prefs.edit().putBoolean("autoUpdate",it).apply() })
+                                    Text("自动检查更新", Modifier.weight(1f), fontSize=15.sp)
+                                    Switch(auto, { auto=it; model.updates.setAutomatic(it) })
                                 }
                             }
                         }

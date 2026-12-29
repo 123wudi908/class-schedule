@@ -48,7 +48,7 @@ private fun Entry.stackSize(entries: List<Entry>): Int {
 internal fun WeekGrid(table: Timetable, week: Int, entries: List<Entry>, show: (Entry) -> Unit) {
     var day by rememberSaveable(week) { mutableStateOf<Int?>(null) }
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val times = table.sectionTimes
+    val times = table.primaryTimes.gridRows()
     val today = table.now.toLocalDate()
     val stacks = entries.associateWith { it.stackSize(entries) }
     val lanes = (1..7).map { day ->

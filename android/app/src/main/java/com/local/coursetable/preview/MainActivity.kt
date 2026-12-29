@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         SyncJob.foreground = true
         super.onStart()
+        model.updates.foreground()
         model.readBackgroundChanges()
         LessonReceiver.refresh(application)
     }
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalTeachers provides appearance.teachers, LocalDark provides dark) {
             MaterialTheme(colorScheme = palette) {
                 val state by model.state.collectAsStateWithLifecycle()
+                val update by model.updates.latest.collectAsStateWithLifecycle()
                 LaunchedEffect(state.term, state.signedIn, state.busy) {
                     if (state.term != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
@@ -110,14 +112,14 @@ class MainActivity : ComponentActivity() {
                                     Text(if (state.signedIn) "查询课表" else "微信登录")
                                 }
                                 if (state.signedIn) TextButton(onClick = { model.logout() }) { Text("退出登录") }
-                                TextButton(onClick = model::preferences) { Text("设置") }
+                                TextButton(onClick = model::preferences) { Text("设置"); UpdateBadge(update != null) }
                             }
                             else -> key(state.term) {
                                 Schedule(state.table!!, state, model, target) { target = null }
                             }
                         }
                         SchoolPanel(state, model)
-                        UpdateNotices(ready = !state.busy && state.dialog == null)
+                        UpdateNotices(model.updates, ready = !state.busy && state.dialog == null)
                     }
                     }
                 }
@@ -145,6 +147,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
             }
         }
     }
+    val update by model.updates.latest.collectAsStateWithLifecycle()
     val entries = remember(table, week) { table.entries(week) }
     val current = table.currentWeek
     var menu by remember { mutableStateOf(false) }
@@ -153,7 +156,8 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
     else if (tool.isNotBlank()) ToolsSheet(tool, state, model) { tool = "" }
     val last = table.lastWeek
     val firstDate = table.date(week, 1)
-    val range = if (firstDate == null) "开学日未设置"
+    val range = if (firstDate == null && table.start != null) "本周缺少校历，未安排提醒"
+        else if (firstDate == null) "开学日未设置"
         else "${firstDate.shortDate()} – ${firstDate.plusDays(6).shortDate()}"
     Column(
         Modifier.widthIn(max = 1100.dp).fillMaxSize().padding(horizontal = 6.dp)
@@ -178,8 +182,10 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                 IconButton(onClick = { menu = true },
                     modifier = Modifier.semantics { contentDescription = "课表菜单" }) {
                     val color = ink
+                    BadgedBox(badge = { UpdateBadge(update != null) }) {
                     Canvas(Modifier.size(24.dp)) {
                         for (i in -1..1) drawCircle(color, 2.dp.toPx(), center + Offset(i * 7.dp.toPx(), 0f))
+                    }
                     }
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = paper, shape = RoundedCornerShape(16.dp),
@@ -194,7 +200,8 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
                     @Composable fun item(label: String, icon: ImageVector, action: () -> Unit = { tool=label }) {
                         DropdownMenuItem(text={ Text(label, fontSize=15.sp) },
                             leadingIcon={Icon(icon,null,Modifier.size(20.dp),tint=muted)},
-                            trailingIcon={if (label=="课表变更" && model.unread(table)) Text("新", color=accent)},
+                            trailingIcon={if (label=="课表变更" && model.unread(table)) Text("新", color=accent)
+                                else if (label == "设置") UpdateBadge(update != null)},
                             onClick={menu=false; action()})
                     }
                     if (state.signedIn) item("刷新课表", Icons.Default.Refresh) { state.term?.let { model.query(it,null) } }
@@ -211,6 +218,7 @@ private fun Schedule(table: Timetable, state: ScheduleState, model: ScheduleView
             }
         }
         if (error != null) Text(error, color = danger, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
+        table.calendarWarning?.let { Text(it, color = danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
         state.suggested?.takeIf { state.signedIn }?.let { term ->
             TextButton(onClick = { model.query(term, null) }) { Text("切换到教务当前学期 · " + term.label) }
         }

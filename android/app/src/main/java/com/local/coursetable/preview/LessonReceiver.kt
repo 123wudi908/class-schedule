@@ -49,12 +49,12 @@ open class LessonReceiver : BroadcastReceiver() {
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val mutex = Mutex()
-        fun refresh(context: Context, test: Int = 0, finish: () -> Unit = {}) {
+        fun refresh(context: Context, test: Int = 0, rebuildCalendar: Boolean = false, finish: () -> Unit = {}) {
             val app = context.applicationContext as Application
             scope.launch {
                 try { mutex.withLock {
                     if (test != 0) safely("测试") { app.testNotice(test) }
-                    app.render()
+                    app.render(rebuildCalendar)
                 } }
                 catch (_: Exception) { android.util.Log.w("Schedule", "本地提醒更新失败") }
                 finally { finish() }
@@ -78,12 +78,10 @@ private fun Context.widget(plan: LessonPlan?, table: Timetable?, limit: Int): Re
         if (item != null && item.date != day) display.first.label else "${day.shortDate()}  ${weekday(day.dayOfWeek.value)}   ·   ${display?.first?.label.orEmpty()}"
     return RemoteViews(packageName, R.layout.schedule_widget).apply {
         setTextViewText(R.id.headline, title)
-        val until = if (table != null && item?.date == day) item?.boundary(table.now)?.epoch() else null
-        setViewVisibility(R.id.remaining, if (until == null) View.GONE else View.VISIBLE)
-        if (until != null) {
-            setChronometerCountDown(R.id.remaining, true)
-            setChronometer(R.id.remaining, android.os.SystemClock.elapsedRealtime() + until - System.currentTimeMillis(), null, true)
-        }
+        // A launcher may retain RemoteViews after the deadline. Show an absolute time.
+        val label = table?.let { item?.boundaryLabel(it.now) }
+        setViewVisibility(R.id.remaining, if (label == null) View.GONE else View.VISIBLE)
+        setTextViewText(R.id.remaining, label.orEmpty())
         setTextViewText(R.id.subject, item?.course?.name ?: if (table == null) "打开课表" else plan?.label)
         if (item == null && day != null) setTextViewText(R.id.headline, "${day.shortDate()}  ${weekday(day.dayOfWeek.value)}")
         setTextViewText(R.id.location, item?.let { "${it.range}   ${it.room}" }
@@ -108,28 +106,29 @@ private fun Context.widget(plan: LessonPlan?, table: Timetable?, limit: Int): Re
 
 private const val TEST_ID = 99
 
-private fun Context.schedule(id: Int, time: LocalDateTime?) {
+private fun Context.schedule(id: Int, time: LocalDateTime?, wake: Boolean = false): Boolean {
     val alarms = getSystemService(AlarmManager::class.java)
     val intent = Intent(this, LessonReceiver::class.java)
     if (id == TEST_ID) intent.putExtra("test", 2)
     val operation = PendingIntent.getBroadcast(this, id, intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    if (time == null) return alarms.cancel(operation)
+    if (time == null) { alarms.cancel(operation); return false }
     val at = time.epoch()
-    if (id == 0) {
+    if (id == 0 && !wake) {
         // Refresh the visible timetable on wake, without waking the phone for display alone.
         if (exactAllowed()) try {
             alarms.setExact(AlarmManager.RTC, at, operation)
-            return
+            return true
         } catch (_: SecurityException) { }
         alarms.set(AlarmManager.RTC, at, operation)
-        return
+        return false
     }
     if (exactAllowed()) try {
         alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
-        return
+        return true
     } catch (_: SecurityException) { }
     alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
+    return false
 }
 
 internal fun Context.testNotice(mode: Int) {
@@ -156,7 +155,7 @@ internal fun Context.notice(channel: String, title: String, text: String, lesson
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(openLesson(lesson))
         .setAutoCancel(true).setColor(0xff345ee8.toInt())
 
-private fun Application.render() {
+private fun Application.render(rebuildCalendar: Boolean) {
     val db = PersonalStore.get(this)
     val dao = db.dao()
     val manager = getSystemService(NotificationManager::class.java)
@@ -174,10 +173,16 @@ private fun Application.render() {
     val plan = table?.plan(lead)
     val visible = small.isNotEmpty() || large.isNotEmpty() || pinned
     val nextDay = table?.now?.toLocalDate()?.plusDays(1)?.atStartOfDay()
-    safely("状态刷新") { schedule(0, if (visible) plan?.boundary ?: nextDay else null) }
     val examTimes = if (allowed && prefs.getBoolean("exams", false) && table != null)
         table.exams.filter { (it.at ?: table.now) > table.now }.sortedBy { it.at } else emptyList()
     val upcoming = examTimes.filter { it.at!! <= table!!.now.plusHours(1) }
+    val displayEdge = if (visible) plan?.boundary ?: nextDay else null
+    val refreshAt = listOfNotNull(displayEdge, upcoming.firstOrNull()?.at, plan?.due?.firstOrNull()?.begin).minOrNull()
+    val precise = pinned && Build.VERSION.SDK_INT >= 26 && plan?.boundary != null && exactAllowed()
+    var countdown = false
+    safely("状态刷新") {
+        countdown = schedule(0, refreshAt, wake = precise) && precise
+    }
     val times = table?.reminderTimes(lead, allowed && prefs.getBoolean("exams", false)).orEmpty()
     safely("本地检查") {
         repairSchedule(table != null && small.isEmpty() && large.isEmpty() &&
@@ -206,52 +211,69 @@ private fun Application.render() {
     if (table == null || plan == null) {
         for (id in 100..103) manager.cancel(id)
         syncCalendar(null,null)
-        prefs.edit().remove("delivered").remove("examAlert").apply()
+        prefs.edit().remove("delivered").remove("notifiedExams").remove("visibleLessons").apply()
         return
     }
     if (!prefs.getBoolean("changes",false) || table.changes.isEmpty()) manager.cancel(103)
     safely("考试提醒") {
-    if (upcoming.isEmpty()) manager.cancel(102)
-    else {
-        val token = "${row.owner.hashCode()}/${upcoming.hashCode()}"
-        if (prefs.getString("examAlert", null) != token) {
-            manager.notify(102, notice("alert", "考试即将开始", upcoming.joinToString("\n") {
-                "${it.at!!.toLocalTime()}  ${it.name} · ${it.room}"
-            }).setTimeoutAfter((upcoming.last().at!!.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
-            prefs.edit().putString("examAlert", token).apply()
+        val futureExams = upcoming.filter { it.at!!.epoch() > System.currentTimeMillis() }
+        if (futureExams.isEmpty()) {
+            manager.cancel(102)
+            if (prefs.contains("notifiedExams")) prefs.edit().remove("notifiedExams").apply()
+        } else {
+            val keys = futureExams.map { "${row.owner.hashCode()}:${row.year}:${row.code}:${it.hashCode()}" }.toSet()
+            val notified = prefs.getStringSet("notifiedExams", emptySet()).orEmpty()
+            if (keys != notified) {
+                manager.notify(102, notice("alert", "考试即将开始", futureExams.joinToString("\n") {
+                    "${it.at!!.toLocalTime()}  ${it.name} · ${it.room}"
+                }).setSilent(notified.containsAll(keys)).setTimeoutAfter((futureExams.first().at!!.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
+                prefs.edit().putStringSet("notifiedExams", keys).apply()
+            }
         }
-    }
     }
     safely("通知栏") {
-    if (pinned) {
-        val (status, lesson) = table.displayStatus()
-        val title = lesson?.let { "${status.label} · ${it.course.name}" } ?: plan.label
-        val text = lesson?.let { "${it.range}   ${it.room}" } ?: "今日 ${plan.today.size} 门课 · 点击查看课表"
-        val builder = notice("today", title, text, lesson).setOngoing(true).setAutoCancel(false)
-            .setOnlyAlertOnce(true).setSilent(true).setShowWhen(false)
-        lesson?.takeIf { it.date == table.now.toLocalDate() }?.boundary(table.now)?.let {
-            builder.setWhen(it.epoch()).setUsesChronometer(true).setChronometerCountDown(true).setShowWhen(true)
-        }
-        manager.notify(100, builder.build())
-    } else manager.cancel(100)
+        if (pinned) {
+            val (status, lesson) = table.displayStatus()
+            val title = lesson?.let { "${status.label} · ${it.course.name}" } ?: plan.label
+            val text = lesson?.let {
+                val label = if (countdown) null else it.boundaryLabel(table.now)
+                val timing = if (label == null) it.range else "$label · ${it.range}"
+                "$timing   ${it.room}"
+            } ?: "今日 ${plan.today.size} 门课 · 点击查看课表"
+            val builder = notice("today", title, text, lesson).setOngoing(true).setAutoCancel(false)
+                .setOnlyAlertOnce(true).setSilent(true).setShowWhen(false)
+            // A delayed refresh must not leave System UI counting past zero.
+            // Android 7 lacks notification timeouts, so keep the printed time range only.
+            val postedAt = System.currentTimeMillis()
+            val remaining = lesson?.pinnedCountdownMillis(table.now, postedAt)
+            if (countdown && remaining != null) {
+                builder.setWhen(postedAt + remaining).setUsesChronometer(true)
+                    .setChronometerCountDown(true).setShowWhen(true).setTimeoutAfter(remaining)
+            }
+            manager.notify(100, builder.build())
+        } else manager.cancel(100)
     }
     safely("上课提醒") {
-    val due = plan.due
-    if (due.isEmpty()) manager.cancel(101)
-    else {
-        val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty()
-        fun key(item: Lesson) = "${row.owner.hashCode()}/${item.key}/${item.begin}"
-        val fresh = due.filterNot { key(it) in delivered }
-        if (fresh.isNotEmpty()) {
-            val text = fresh.joinToString("\n") { "${it.begin.toLocalTime()}  ${it.course.name} · ${it.room}" }
-            manager.notify(101, notice("alert", "即将上课", text, fresh.first())
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setTimeoutAfter((fresh.last().begin.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
-            val dates = setOf(table.now.toLocalDate().toString(), table.now.toLocalDate().plusDays(1).toString())
-            val recent = delivered.filter { it.substringAfter('/').substringBefore('/') in dates }
-            prefs.edit().putStringSet("delivered", recent.toSet() + fresh.map(::key)).apply()
+        val due = plan.due.filter { it.begin.epoch() > System.currentTimeMillis() }
+        if (due.isEmpty()) {
+            manager.cancel(101)
+            if (prefs.contains("visibleLessons")) prefs.edit().remove("visibleLessons").apply()
+        } else {
+            val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty()
+            fun key(item: Lesson) = "${row.owner.hashCode()}:${row.year}:${row.code}/${item.key}/${item.begin}"
+            val fresh = due.filterNot { key(it) in delivered }
+            val visibleKeys = due.map(::key).toSet()
+            if (visibleKeys != prefs.getStringSet("visibleLessons", emptySet())) {
+                val text = due.joinToString("\n") { "${it.begin.toLocalTime()}  ${it.course.name} · ${it.room}" }
+                manager.notify(101, notice("alert", "即将上课", text, due.first())
+                    .setPriority(NotificationCompat.PRIORITY_HIGH).setSilent(fresh.isEmpty())
+                    .setTimeoutAfter((due.first().begin.epoch() - System.currentTimeMillis()).coerceAtLeast(1)).build())
+                val dates = setOf(table.now.toLocalDate().toString(), table.now.toLocalDate().plusDays(1).toString())
+                val recent = delivered.filter { it.substringAfter('/').substringBefore('/') in dates }
+                prefs.edit().putStringSet("delivered", recent.toSet() + visibleKeys)
+                    .putStringSet("visibleLessons", visibleKeys).apply()
+            }
         }
     }
-    }
-    syncCalendar(row,table)
+    syncCalendar(row,table,rebuildCalendar)
 }

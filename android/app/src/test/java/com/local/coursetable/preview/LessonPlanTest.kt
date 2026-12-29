@@ -6,6 +6,26 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 class LessonPlanTest {
+    @Test fun delayedNotificationCannotStartAnExpiredCountdown() {
+        val lesson = table.lessons(day).first()
+        val start = day.atTime(8,20).epoch()
+        assertEquals(30_000L, lesson.pinnedCountdownMillis(table.now, start - 30_000))
+        assertNull(lesson.pinnedCountdownMillis(table.now, start))
+        assertNull(lesson.pinnedCountdownMillis(table.now, start + 120_000))
+    }
+
+    @Test fun pinnedTimerExpiresAtEachPeriodAndSkipsOtherDays() {
+        val slots = listOf(SectionTime(1,1, LocalTime.of(8,20),LocalTime.of(9,0)),
+            SectionTime(2,2, LocalTime.of(9,10),LocalTime.of(9,50)))
+        val lesson = table.copy(customTimes=slots).lessons(day).first()
+        fun remaining(at: java.time.LocalDateTime) = lesson.pinnedCountdownMillis(at, at.epoch())
+        assertNull(remaining(day.minusDays(1).atTime(23,59)))
+        assertEquals(2_400_000L, remaining(day.atTime(8,20)))
+        assertEquals(600_000L, remaining(day.atTime(9,0)))
+        assertEquals(2_400_000L, remaining(day.atTime(9,10)))
+        assertNull(remaining(day.atTime(9,50)))
+    }
+
     private val day = LocalDate.parse("2026-08-31")
     private val a = Course("数学", "", "101", 1, 1, 2, listOf(1,3))
     private val table = Timetable(day, day.atTime(8,10), fallbackTimes, listOf(a, a.copy(name="语文")), emptyList())

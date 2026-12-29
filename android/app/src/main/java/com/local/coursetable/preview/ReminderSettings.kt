@@ -87,7 +87,7 @@ internal fun ReminderSettings() {
                 }
             }
         }
-        if (prefs.getBoolean("alerts", false) || prefs.getBoolean("exams", false)) {
+        if (prefs.getBoolean("pinned", false) || prefs.getBoolean("alerts", false) || prefs.getBoolean("exams", false)) {
             if (!exact && Build.VERSION.SDK_INT >= 31)
                 TextButton(onClick = { settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }) {
                     Text("允许精确提醒，减少延迟")

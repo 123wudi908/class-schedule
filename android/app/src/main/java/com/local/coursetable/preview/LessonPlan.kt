@@ -14,6 +14,19 @@ internal data class Lesson(val index: Int, val week: Int, val course: Course,
         .flatMap { sequenceOf(date.atTime(it.start), date.atTime(it.end)) }.firstOrNull { it > now }
 }
 
+internal fun Lesson.boundaryLabel(now: LocalDateTime): String? {
+    if (date != now.toLocalDate()) return null
+    val at = boundary(now)?.toLocalTime() ?: return null
+    val action = if (slots.any { it.start == at }) "上课" else "下课"
+    return "$at $action"
+}
+
+internal fun Lesson.pinnedCountdownMillis(snapshot: LocalDateTime, postedAt: Long): Long? {
+    if (date != snapshot.toLocalDate()) return null
+    val target = boundary(snapshot)?.epoch() ?: return null
+    return (target - postedAt).takeIf { it > 0 }
+}
+
 internal fun Timetable.lessons(day: LocalDate): List<Lesson> {
     val week = weekOf(day) ?: return emptyList()
     return courses.mapIndexedNotNull { i, c ->
@@ -29,9 +42,8 @@ internal data class LessonPlan(val today: List<Lesson>, val focus: Lesson?,
 internal fun Timetable.plan(lead: Int): LessonPlan {
     val day = now.toLocalDate()
     val today = lessons(day)
-    val active = today.firstOrNull { item -> item.slots.any { now.toLocalTime() >= it.start && now.toLocalTime() < it.end } }
-    val focus = active ?: today.filter { it.end > now }.minByOrNull { it.boundary(now)!! }
-    val label = if (focus == null) status().content else status().label
+    val (status, focus) = dayStatus(today)
+    val label = if (focus == null) status.content else status.label
     val boundary = today.mapNotNull { it.boundary(now) }.minOrNull()
     if (lead <= 0) return LessonPlan(today, focus, label, boundary, emptyList(), null)
     // One alert per contiguous course, even when its periods have short breaks.
@@ -58,12 +70,11 @@ internal fun Timetable.reminderTimes(lead: Int, includeExams: Boolean): List<Loc
 }
 
 internal fun Timetable.displayStatus(): Pair<CourseStatus, Lesson?> {
-    val plan = plan(0)
-    val focus = plan.focus
-    if (focus != null) return status() to focus
-    val next = nextCourse() ?: return status() to null
+    val (status, focus) = dayStatus(lessons(now.toLocalDate()))
+    if (focus != null) return status to focus
+    val next = nextCourse() ?: return status to null
     val date = next.at.toLocalDate()
-    val item = lessons(date).firstOrNull { it.course == next.course } ?: return status() to null
+    val item = lessons(date).firstOrNull { it.course == next.course } ?: return status to null
     val label = if (date == now.toLocalDate().plusDays(1)) "明天首节" else date.shortDate() + " " + weekday(item.course.dayOfWeek)
     return CourseStatus(label, item.course.name + " · " + item.room, next.at.toLocalTime().toString()) to item
 }

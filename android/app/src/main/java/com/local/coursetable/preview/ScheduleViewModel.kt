@@ -39,6 +39,7 @@ internal data class ScheduleState(
 )
 
 internal class ScheduleViewModel(application: Application) : AndroidViewModel(application) {
+    val updates = UpdateMonitor(application, viewModelScope)
     private val mutable = MutableStateFlow(ScheduleState())
     val state = mutable.asStateFlow()
     private var session: SchoolHttp? = null
